@@ -20,7 +20,8 @@ export const cognitoIssuer = (region, userPoolId) => `https://cognito-idp.${regi
  */
 export function createCognitoVerifier({ region, userPoolId, clientId, jwks } = {}) {
   const issuer = cognitoIssuer(region, userPoolId);
-  const keySet = jwks ?? createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
+  // Cognito's signing keys are fetched once per cold start and cached; allow a slow fetch.
+  const keySet = jwks ?? createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), { timeoutDuration: 10_000 });
 
   return async function verify(authorizationHeader) {
     const token = /^Bearer\s+(.+)$/i.exec(authorizationHeader ?? '')?.[1];
@@ -28,8 +29,12 @@ export function createCognitoVerifier({ region, userPoolId, clientId, jwks } = {
     let payload;
     try {
       ({ payload } = await jwtVerify(token, keySet, { issuer, audience: clientId }));
-    } catch {
-      throw new HttpError(401, 'Your session has expired. Please sign in again.');
+    } catch (e) {
+      // A bad, expired or foreign token: the browser refreshes its token and tries again.
+      if (/^ERR_(JWT|JWS)_|^ERR_JWKS_NO_MATCHING_KEY$/.test(e?.code ?? '')) throw new HttpError(401, 'Your session has expired. Please sign in again.');
+      // Anything else (Cognito's keys couldn't be fetched) is our problem, not the sign-in's.
+      console.error('Token check failed', e);
+      throw new HttpError(503, 'Wishfolio is having trouble right now. Please try again in a moment.');
     }
     if (payload.token_use !== 'id') throw new HttpError(401, 'Sign in required');
     const email = String(payload.email ?? '').toLowerCase();

@@ -147,8 +147,17 @@ export function createAuth({ region, userPoolClientId }) {
     /** The current session, refreshed if the ID token is about to expire; null when signed out. */
     async getSession() {
       if (!tokens) return null;
-      if (tokens.expiresAt - Date.now() < 5 * 60 * 1000) return refresh();
+      if (tokens.expiresAt - Date.now() < 5 * 60 * 1000) {
+        // A refresh that fails for any reason but Cognito refusing it (no network right after
+        // waking up, say) leaves you signed in; the next call tries again.
+        try { return await refresh(); } catch { return sessionFrom(tokens); }
+      }
       return sessionFrom(tokens);
+    },
+
+    /** Gets a fresh ID token now. Null only when Cognito has ended the sign-in. */
+    async refreshNow() {
+      return refresh();
     },
 
     /** Emails a code to this address, creating the account the first time. */

@@ -87,7 +87,7 @@ document.addEventListener('click', closeMenus);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
 
 // ---------- API ----------
-async function api(method, path, body) {
+async function api(method, path, body, retried = false) {
   const session = await auth.getSession();
   if (!session) { navigate('/signin', { replace: true }); throw new Error('Please sign in'); }
   let res;
@@ -102,7 +102,17 @@ async function api(method, path, body) {
   }
   if (res.status === 204) return null;
   const json = await res.json().catch(() => ({}));
-  if (res.status === 401) { await auth.signOut(); throw new Error(json.error || 'Please sign in again'); }
+  if (res.status === 401) {
+    // The ID token was stale: get a fresh one with the 90-day refresh token and try once more.
+    // Only if Cognito refuses the refresh token itself does this device sign out.
+    if (!retried) {
+      let fresh = null;
+      try { fresh = await auth.refreshNow(); } catch { throw new Error("Can't reach Wishfolio. Check your connection and try again."); }
+      if (fresh) return api(method, path, body, true);
+    }
+    navigate('/signin', { replace: true });
+    throw new Error(json.error || 'Please sign in again');
+  }
   if (!res.ok) {
     const err = new Error(json.error || 'Something went wrong. Please try again.');
     err.status = res.status;
@@ -1067,7 +1077,7 @@ async function loadMe() {
 
 async function render() {
   const path = location.pathname;
-  const session = await auth.getSession().catch(() => null);
+  const session = await auth.getSession().catch(() => auth.current());
   renderNav();
   const join = /^\/join\/([A-Za-z0-9]+)$/.exec(path);
   if (!session) {
