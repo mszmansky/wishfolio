@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createImageFinder, extractImage, isPublicAddress } from '../src/lib/image-finder.mjs';
+import { createImageFinder, createLinkReader, extractDetails, extractImage, isPublicAddress } from '../src/lib/link-reader.mjs';
 
 test('finds og:image, in either attribute order, and makes it absolute https', () => {
   assert.equal(extractImage('<meta property="og:image" content="https://cdn.shop.com/a.jpg">', 'https://shop.com/p'), 'https://cdn.shop.com/a.jpg');
@@ -49,4 +49,37 @@ test('fetches the page, follows redirects, and refuses private addresses', async
   assert.equal(await find('http://169.254.169.254/latest/meta-data'), null);
   assert.equal(await find('https://shop.com:8443/p'), null);
   assert.equal(await find('https://shop.com/missing'), null);
+});
+
+test('reads name and price from Open Graph and product data', () => {
+  const og = `<title>Ignored</title><meta property="og:title" content="Cast Iron Dutch Oven, 6 qt | Kitchen Co">
+    <meta property="og:site_name" content="Kitchen Co"><meta property="product:price:amount" content="119.95">
+    <meta property="og:image" content="/d.jpg">`;
+  assert.deepEqual(extractDetails(og, 'https://kitchen.co/p'), { name: 'Cast Iron Dutch Oven, 6 qt', price: 119.95, imageUrl: 'https://kitchen.co/d.jpg' });
+  const ld = `<script type="application/ld+json">[{"@type":"BreadcrumbList"},{"@type":"Product","name":"Linen Duvet &amp; Shams","image":"https://x.com/l.jpg","offers":{"@type":"Offer","price":"189.00","priceCurrency":"USD"}}]</script>`;
+  assert.deepEqual(extractDetails(ld, 'https://x.com/'), { name: 'Linen Duvet & Shams', price: 189, imageUrl: 'https://x.com/l.jpg' });
+  const range = '<script type="application/ld+json">{"@type":"ProductGroup","name":"Socks","offers":[{"lowPrice":"12.5"}]}</script>';
+  assert.equal(extractDetails(range, 'https://x.com/').price, 12.5);
+  assert.deepEqual(extractDetails('<p>nothing</p>', 'https://x.com/'), { name: null, price: null, imageUrl: null });
+});
+
+test('reads an Amazon product page', () => {
+  const page = `<title>Amazon.com: SofaBaton X2 Universal Remote : Electronics</title>
+    <span id="productTitle" class="a-size-large">   SofaBaton X2 Universal Remote Control with HUB Charging Dock   </span>
+    <span class="a-price aok-align-center" data-a-size="xl"><span class="a-offscreen">$1,099.99</span><span aria-hidden="true">...</span></span>
+    <img id="landingImage" data-old-hires="https://m.media-amazon.com/images/I/61x.jpg" src="small.jpg">`;
+  assert.deepEqual(extractDetails(page, 'https://www.amazon.com/dp/B0'), {
+    name: 'SofaBaton X2 Universal Remote Control with HUB Charging Dock', price: 1099.99, imageUrl: 'https://m.media-amazon.com/images/I/61x.jpg',
+  });
+  // Without the product title element, the page title is cleaned up.
+  assert.equal(extractDetails('<title>Amazon.com: Echo Dot (5th Gen) : Amazon Devices &amp; Accessories</title>', 'https://www.amazon.com/x').name, 'Echo Dot (5th Gen)');
+});
+
+test('the link reader follows a short link to the product page', async () => {
+  const resolve = async () => [{ address: '52.94.236.248' }];
+  const fetchImpl = async (u) => (u === 'https://a.co/d/abc'
+    ? new Response('', { status: 301, headers: { location: 'https://www.amazon.com/dp/B0' } })
+    : new Response('<span id="productTitle">Remote</span><span class="a-price"><span class="a-offscreen">$99.00</span></span>', { headers: { 'content-type': 'text/html' } }));
+  assert.deepEqual(await createLinkReader({ fetchImpl, resolve })('https://a.co/d/abc'), { name: 'Remote', price: 99, imageUrl: null });
+  assert.equal(await createImageFinder({ fetchImpl, resolve })('https://a.co/d/abc'), null);
 });

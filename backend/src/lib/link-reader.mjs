@@ -1,6 +1,6 @@
-// Finds a product picture for a gift's link: the image a store publishes for link previews
-// (og:image, twitter:image), or failing that a product image in the page's structured data.
-// Best effort: any failure just means no picture.
+// Reads a gift's product page: its name, price and picture, from what stores publish for link
+// previews and search engines (Open Graph tags, schema.org Product data) and Amazon's own page
+// elements. Best effort: anything not found is simply left out.
 //
 // The link is typed by a user, so the fetch only goes to public internet addresses (never
 // localhost, private networks or the cloud metadata address), follows at most 3 redirects,
@@ -77,6 +77,68 @@ export function extractImage(html, baseUrl) {
   return null;
 }
 
+const text = (s) => decode(String(s ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+function toPrice(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(String(v).replace(/[^0-9.,]/g, '').replace(/,(?=\d{3}\b)/g, '').replace(/,/g, '.'));
+  return Number.isFinite(n) && n > 0 && n < 1_000_000 ? Math.round(n * 100) / 100 : null;
+}
+
+function jsonLdProducts(head) {
+  const out = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    const type = [].concat(node['@type'] ?? []).map(String);
+    if (type.some((t) => /^(Product|ProductGroup|IndividualProduct)$/i.test(t))) out.push(node);
+    walk(node['@graph']);
+  };
+  for (const m of head.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    try { walk(JSON.parse(m[1].trim())); } catch { /* not valid JSON */ }
+  }
+  return out;
+}
+
+function offerPrice(offers) {
+  for (const o of [].concat(offers ?? [])) {
+    const p = toPrice(o?.price ?? o?.lowPrice ?? o?.priceSpecification?.price);
+    if (p) return p;
+  }
+  return null;
+}
+
+/** Name, price and picture from a product page's HTML. Pure; unit tested. */
+export function extractDetails(html, baseUrl) {
+  const head = html.slice(0, 1_500_000);
+  const metas = [...head.matchAll(/<meta\b[^>]*>/gi)].map((m) => attrs(m[0]));
+  const meta = (...keys) => {
+    for (const k of keys) {
+      const hit = metas.find((a) => (a.property ?? a.name ?? a.itemprop ?? '').toLowerCase() === k && a.content);
+      if (hit) return hit.content;
+    }
+    return null;
+  };
+  const products = jsonLdProducts(head);
+  const amazonTitle = /<span[^>]*id="productTitle"[^>]*>([\s\S]*?)<\/span>/i.exec(head)?.[1];
+  const amazonPrice = /<span[^>]*class="a-price[^"]*"[^>]*>\s*<span class="a-offscreen">([^<]+)<\/span>/i.exec(head)?.[1]
+    ?? /id="priceblock_(?:our|deal)price"[^>]*>([^<]+)</i.exec(head)?.[1];
+
+  let name = text(amazonTitle) || products.map((p) => text(p.name)).find(Boolean) || text(meta('og:title', 'twitter:title'))
+    || text(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1]);
+  if (name) {
+    const site = text(meta('og:site_name'));
+    name = name.replace(/^Amazon\.com\s*:\s*/i, '').replace(/\s*:\s*[^:]{2,40}$/, (m) => (/amazon/i.test(baseUrl) ? '' : m));
+    if (site) name = name.replace(new RegExp(`\\s*[|\\-–—]\\s*${site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i'), '');
+    name = name.slice(0, 200).trim() || null;
+  }
+
+  const price = toPrice(amazonPrice) ?? products.map((p) => offerPrice(p.offers)).find(Boolean)
+    ?? toPrice(meta('product:price:amount', 'og:price:amount', 'price')) ?? null;
+
+  return { name: name || null, price, imageUrl: extractImage(html, baseUrl) };
+}
+
 // Private, loopback, link-local and other non-public addresses.
 export function isPublicAddress(ip) {
   if (isIP(ip) === 4) {
@@ -114,7 +176,7 @@ async function readLimited(res) {
   return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
 }
 
-export function createImageFinder({ fetchImpl = fetch, resolve = (host) => lookup(host, { all: true }) } = {}) {
+export function createLinkReader({ fetchImpl = fetch, resolve = (host) => lookup(host, { all: true }) } = {}) {
   async function checkHost(url) {
     const u = new URL(url);
     if (!/^https?:$/.test(u.protocol)) throw new Error('not http');
@@ -124,8 +186,9 @@ export function createImageFinder({ fetchImpl = fetch, resolve = (host) => looku
     if (!addrs.length || !addrs.every((a) => isPublicAddress(a.address))) throw new Error('not a public address');
   }
 
-  /** The picture for a product link, or null. Never throws. */
-  return async function findImage(url) {
+  /** { name, price, imageUrl } for a product link (each null if not found), or null if the page
+   * couldn't be read. Never throws. */
+  return async function readLink(url) {
     try {
       const deadline = AbortSignal.timeout(TIMEOUT_MS);
       let current = url;
@@ -145,11 +208,17 @@ export function createImageFinder({ fetchImpl = fetch, resolve = (host) => looku
           continue;
         }
         if (!res.ok || !/html/i.test(res.headers.get('content-type') ?? '')) return null;
-        return extractImage(await readLimited(res), current);
+        return extractDetails(await readLimited(res), current);
       }
       return null;
     } catch {
       return null;
     }
   };
+}
+
+/** Just the picture, for callers that only need that. */
+export function createImageFinder(opts) {
+  const read = createLinkReader(opts);
+  return async (url) => (await read(url))?.imageUrl ?? null;
 }

@@ -355,8 +355,8 @@ function itemDialog(listId, existing) {
   return formDialog(`
     <h2 id="dialog-title">${existing ? 'Edit gift' : 'Add a gift'}</h2>
     <form novalidate>
-      <div class="field"><label for="g-name">Gift</label><input id="g-name" name="name" maxlength="200" required value="${esc(i.name)}" autofocus></div>
-      <div class="field"><label for="g-url">Link</label><input id="g-url" name="url" type="url" inputmode="url" placeholder="https://" value="${esc(i.url)}"></div>
+      <div class="field"><label for="g-url">Link</label><input id="g-url" name="url" type="url" inputmode="url" placeholder="https://" value="${esc(i.url)}" ${existing ? '' : 'autofocus'}></div>
+      <div class="field"><label for="g-name">Gift</label><input id="g-name" name="name" maxlength="200" value="${esc(i.name)}" ${existing ? 'autofocus' : ''}></div>
       <div class="field-row">
         <div class="field"><label for="g-price">Price</label><input id="g-price" name="price" inputmode="decimal" placeholder="$" value="${esc(i.price)}"></div>
         <div class="field"><label for="g-qty">How many</label><input id="g-qty" name="qty" type="number" min="1" max="99" value="${esc(i.qty ?? 1)}"></div>
@@ -378,7 +378,43 @@ function itemDialog(listId, existing) {
       </div>
     </form>`,
   (v) => (existing ? api('PUT', `/lists/${listId}/items/${existing.id}`, v) : api('POST', `/lists/${listId}/items`, v)),
-  (d, close) => d.querySelector('[data-remove]')?.addEventListener('click', () => close('remove')));
+  (d, close) => {
+    d.querySelector('[data-remove]')?.addEventListener('click', () => close('remove'));
+    fillFromLink(d, i.url);
+  });
+}
+
+// Pasting a link fills the empty Gift, Price and Picture link fields from the product page.
+// Anything already typed is left alone.
+function fillFromLink(d, startUrl) {
+  const link = d.querySelector('#g-url');
+  const fields = { name: d.querySelector('#g-name'), price: d.querySelector('#g-price'), imageUrl: d.querySelector('#g-img') };
+  let last = startUrl ?? '';
+  let seq = 0;
+  async function lookUp() {
+    const value = link.value.trim();
+    if (!value || value === last) return;
+    last = value;
+    const empty = Object.entries(fields).filter(([, el]) => !el.value.trim());
+    if (!empty.length) return;
+    const mine = ++seq;
+    const saved = empty.map(([, el]) => [el, el.placeholder]);
+    for (const [, el] of empty) el.placeholder = 'Looking it up…';
+    try {
+      const found = await api('POST', '/link-details', { url: value });
+      if (mine !== seq) return;
+      for (const [key, el] of empty) {
+        if (!el.value.trim() && found[key] != null) el.value = key === 'price' ? String(found[key]) : found[key];
+      }
+      if (empty.some(([key]) => key === 'name') && !found.name) toast("Couldn't read that page. Type the gift's name.");
+    } catch {
+      // Lookup failed: the fields stay as they were and can be typed in.
+    } finally {
+      for (const [el, ph] of saved) el.placeholder = ph;
+    }
+  }
+  link.addEventListener('paste', () => setTimeout(lookUp, 0));
+  link.addEventListener('change', lookUp);
 }
 
 function shareDialog(list) {

@@ -209,24 +209,47 @@ test('CORS preflight requests get an empty OK without signing in', async () => {
   assert.equal(res.body, '');
 });
 
-test('a gift saved with a link and no picture gets the store picture', async () => {
+test('a gift saved with just a link gets its name, price and picture from the page', async () => {
   const looked = [];
-  const ctx = setup({ findImage: async (u) => { looked.push(u); return u.includes('mixer') ? 'https://cdn.shop.com/mixer.jpg' : null; } });
+  const pages = {
+    'https://shop.com/mixer': { name: 'Stand Mixer', price: 449, imageUrl: 'https://cdn.shop.com/mixer.jpg' },
+    'https://shop.com/blocked': null,
+  };
+  const ctx = setup({ readLink: async (u) => { looked.push(u); return pages[u] ?? { name: null, price: null, imageUrl: null }; } });
   const sarah = ctx.as('sarah');
   const listId = (await sarah('POST', '/lists', { title: 'Christmas' })).body.list.id;
-  let items = (await sarah('POST', `/lists/${listId}/items`, { name: 'Mixer', url: 'https://shop.com/mixer' })).body.items;
+
+  let items = (await sarah('POST', `/lists/${listId}/items`, { url: 'https://shop.com/mixer' })).body.items;
+  assert.equal(items[0].name, 'Stand Mixer');
+  assert.equal(items[0].price, 449);
   assert.equal(items[0].imageUrl, 'https://cdn.shop.com/mixer.jpg');
   const id = items[0].id;
-  // Clearing the picture without changing the link keeps it cleared.
-  items = (await sarah('PUT', `/lists/${listId}/items/${id}`, { name: 'Mixer', url: 'https://shop.com/mixer', imageUrl: '' })).body.items;
-  assert.equal(items[0].imageUrl, null);
-  assert.equal(looked.length, 1);
-  // A picture typed in is kept as is.
-  items = (await sarah('POST', `/lists/${listId}/items`, { name: 'Book', url: 'https://shop.com/mixer2', imageUrl: 'https://mine.com/b.jpg' })).body.items;
-  assert.equal(items.find((i) => i.name === 'Book').imageUrl, 'https://mine.com/b.jpg');
-  // No picture found: saved without one.
-  items = (await sarah('POST', `/lists/${listId}/items`, { name: 'Socks', url: 'https://shop.com/socks' })).body.items;
-  assert.equal(items.find((i) => i.name === 'Socks').imageUrl, null);
+
+  // Typed values win over the page's.
+  items = (await sarah('POST', `/lists/${listId}/items`, { url: 'https://shop.com/mixer', name: 'Mixer (red)', price: '399' })).body.items;
+  const red = items.find((i) => i.name === 'Mixer (red)');
+  assert.equal(red.price, 399);
+  assert.equal(red.imageUrl, 'https://cdn.shop.com/mixer.jpg');
+
+  // Clearing the price or picture without changing the link keeps them cleared.
+  items = (await sarah('PUT', `/lists/${listId}/items/${id}`, { name: 'Stand Mixer', url: 'https://shop.com/mixer', price: '', imageUrl: '' })).body.items;
+  const mixer = items.find((i) => i.id === id);
+  assert.equal(mixer.price, null);
+  assert.equal(mixer.imageUrl, null);
+  assert.equal(looked.length, 2);
+
+  // A page that can't be read, and no name typed: a clear message.
+  const r = await sarah('POST', `/lists/${listId}/items`, { url: 'https://shop.com/blocked' });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /Type a name/);
+  assert.equal((await sarah('POST', `/lists/${listId}/items`, {})).status, 400);
+});
+
+test('link details for the Add gift dialog', async () => {
+  const ctx = setup({ readLink: async () => ({ name: 'Remote', price: 99, imageUrl: 'https://i.com/r.jpg' }) });
+  const r = await ctx.as('sarah')('POST', '/link-details', { url: 'a.co/d/abc' });
+  assert.deepEqual(r.body, { url: 'https://a.co/d/abc', name: 'Remote', price: 99, imageUrl: 'https://i.com/r.jpg' });
+  assert.equal((await ctx.as('sarah')('POST', '/link-details', { url: 'javascript:alert(1)' })).status, 400);
 });
 
 test('profile photo: upload, replace and remove', async () => {
