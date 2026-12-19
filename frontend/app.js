@@ -215,7 +215,7 @@ function renderWelcome() {
   $main.innerHTML = `
     <section class="welcome">
       <div>
-        <h1>Gift lists that keep the surprise.</h1>
+        <h1>The right gift, every time.</h1>
         <p>Share your list with family and friends. They can see what's been reserved, so nobody buys the same gift twice. You never see who bought what.</p>
         <a href="/signin" data-nav class="btn btn-gold">Get started</a>
       </div>
