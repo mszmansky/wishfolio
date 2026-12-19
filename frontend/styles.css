@@ -60,6 +60,8 @@ button { cursor: pointer; }
 
 /* ---------- profile photo ---------- */
 .avatar { border-radius: 50%; object-fit: cover; flex: none; display: block; background: var(--cream-2); }
+.avatar-stack { position: relative; flex: none; display: block; }
+.avatar-stack > img.avatar { position: absolute; inset: 0; background: none; }
 .avatar-initials { display: inline-flex; align-items: center; justify-content: center; background: var(--gold); color: var(--green); font-weight: 700; letter-spacing: .02em; }
 .avatar-row { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; }
 .avatar-row.busy { opacity: .45; pointer-events: none; }

@@ -259,3 +259,14 @@ test('profile photo: upload, replace and remove', async () => {
   // Someone else can't finish an upload into another person's folder: keys are always their own.
   assert.equal((await ctx.as('eve')('POST', `/me/avatar/${second.id}/complete`, { type: 'image/jpeg' })).status, 409);
 });
+
+test('the profile carries the Gravatar address for the sign-in email', async () => {
+  const { gravatarUrl } = await import('../src/lib/api.mjs');
+  // Gravatar's documented hashing: SHA-256 of the trimmed, lowercased email.
+  const { createHash } = await import('node:crypto');
+  const expected = createHash('sha256').update('mike.szmansky@gmail.com').digest('hex');
+  assert.equal(gravatarUrl('  Mike.Szmansky@Gmail.com '), `https://gravatar.com/avatar/${expected}?s=160&r=g&d=404`);
+  const ctx = setup();
+  const me = (await ctx.as('mike', 'mike.szmansky@gmail.com')('GET', '/me')).body.profile;
+  assert.equal(me.gravatarUrl, gravatarUrl('mike.szmansky@gmail.com'));
+});

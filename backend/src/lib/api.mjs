@@ -4,7 +4,7 @@
 //   owner  the people the list is for (and co-owners). They manage the gifts and never see reservations.
 //   buyer  anyone who opened the share link and signed in. They see and make reservations.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { HttpError } from './auth.mjs';
 import { ChangedError, emailPk, listPk, sharePk, SoldOutError, userPk } from './repo.mjs';
 import { buyerView, ownerView, PRIORITIES } from './views.mjs';
@@ -20,6 +20,12 @@ const CODE = /^[A-Za-z0-9]{6,20}$/;
 const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export const newId = () => randomBytes(8).toString('hex');
+
+/** Gravatar's address for an email: SHA-256 of the trimmed, lowercased address. 160px for sharp 72px circles. */
+export function gravatarUrl(email) {
+  const hash = createHash('sha256').update(String(email ?? '').trim().toLowerCase()).digest('hex');
+  return `https://gravatar.com/avatar/${hash}?s=160&r=g&d=404`;
+}
 export function newShareCode(len = 10) {
   const bytes = randomBytes(len);
   return Array.from(bytes, (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
@@ -138,11 +144,14 @@ export function createApi({ repo, verify, mailer, appUrl = '', findImage, files,
   const needFiles = () => { if (!files) throw new HttpError(503, 'Photo storage is not set up'); };
 
   // The profile as the app sees it: the stored photo becomes a link that works for an hour.
+  // gravatarUrl is the person's Gravatar, if they have one (d=404 makes Gravatar answer "not found"
+  // when they don't, so the app shows initials). An uploaded photo always wins.
   async function profileOut(user, profile) {
     const avatar = profile?.avatar;
     return {
       sub: user.sub, email: user.email, name: profile?.name ?? null,
       avatarUrl: avatar && files ? await files.signDownload(avatar.key, { name: 'avatar', type: avatar.type }) : null,
+      gravatarUrl: gravatarUrl(user.email),
     };
   }
 

@@ -42,10 +42,15 @@ function initials(p, email) {
   const fromName = String(p?.name ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('');
   return (fromName || (email || '?')[0]).toUpperCase();
 }
+// An uploaded photo wins; otherwise the person's Gravatar, and initials if they have none
+// (Gravatar answers "not found", the picture removes itself and the initials show).
 function avatarHtml(p, email, size) {
-  return p?.avatarUrl
-    ? `<img class="avatar" src="${esc(p.avatarUrl)}" alt="" width="${size}" height="${size}">`
-    : `<span class="avatar avatar-initials" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px" aria-hidden="true">${esc(initials(p, email))}</span>`;
+  const letters = `<span class="avatar avatar-initials" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px" aria-hidden="true">${esc(initials(p, email))}</span>`;
+  if (p?.avatarUrl) return `<img class="avatar" src="${esc(p.avatarUrl)}" alt="" width="${size}" height="${size}">`;
+  if (p?.gravatarUrl) {
+    return `<span class="avatar-stack" style="width:${size}px;height:${size}px">${letters}<img class="avatar" src="${esc(p.gravatarUrl)}" alt="" width="${size}" height="${size}" referrerpolicy="no-referrer" onerror="this.remove()"></span>`;
+  }
+  return letters;
 }
 
 function toast(message, { error = false } = {}) {
