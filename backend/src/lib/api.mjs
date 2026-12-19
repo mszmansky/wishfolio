@@ -454,6 +454,8 @@ export function createApi({ repo, verify, mailer, appUrl = '', now = () => new D
     const method = event.requestContext?.http?.method ?? event.httpMethod;
     const path = event.rawPath ?? event.path ?? '/';
     try {
+      // CORS preflight: the catch-all route sends OPTIONS here; API Gateway adds the CORS headers.
+      if (method === 'OPTIONS') return respond(204);
       const r = route(method, path);
       if (!r) throw new HttpError(404, 'Not found');
       const user = await verify(event.headers?.authorization ?? event.headers?.Authorization);

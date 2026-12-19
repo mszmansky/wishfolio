@@ -201,3 +201,10 @@ test('two taps at once do not double-count a reservation', async () => {
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
   assert.equal((await w.jenna('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.plates).left, 7);
 });
+
+test('CORS preflight requests get an empty OK without signing in', async () => {
+  const w = await wedding();
+  const res = await w.handler({ requestContext: { http: { method: 'OPTIONS' } }, rawPath: '/me', headers: {} });
+  assert.equal(res.statusCode, 204);
+  assert.equal(res.body, '');
+});
