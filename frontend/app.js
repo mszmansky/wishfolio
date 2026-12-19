@@ -515,7 +515,8 @@ function itemDialog(listId, existing) {
       <div class="field"><label for="g-notes">Notes (size, color, model…)</label><textarea id="g-notes" name="notes" maxlength="1000">${esc(i.notes)}</textarea></div>
       <p class="form-error" hidden></p>
       <div class="actions">
-        ${existing ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove title="Remove gift" aria-label="Remove gift">${ICON.trashBtn}</button><span class="spacer"></span>` : ''}
+        ${existing ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove title="Remove gift" aria-label="Remove gift">${ICON.trashBtn}</button>
+        <button type="button" class="btn btn-line" data-move>Move to list…</button><span class="spacer"></span>` : ''}
         <button type="button" class="btn btn-line" data-close>Cancel</button>
         <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Add gift'}</button>
       </div>
@@ -523,6 +524,7 @@ function itemDialog(listId, existing) {
   (v) => (existing ? api('PUT', `/lists/${listId}/items/${existing.id}`, v) : api('POST', `/lists/${listId}/items`, v)),
   (d, close) => {
     d.querySelector('[data-remove]')?.addEventListener('click', () => close('remove'));
+    d.querySelector('[data-move]')?.addEventListener('click', () => close('move'));
     fillFromLink(d, i.url);
   });
 }
@@ -558,6 +560,37 @@ function fillFromLink(d, startUrl) {
   }
   link.addEventListener('paste', () => setTimeout(lookUp, 0));
   link.addEventListener('change', lookUp);
+}
+
+// Pick another of your lists to carry a gift over to.
+async function moveDialog(listId, item) {
+  if (!me) await loadMe();
+  const others = me.lists.filter((l) => l.role === 'owner' && l.id !== listId);
+  if (!others.length) {
+    return openDialog(`
+      <h2 id="dialog-title">Move to list</h2>
+      <p>You don't have another list yet.</p>
+      <div class="actions"><button type="button" class="btn btn-dark" data-close autofocus>OK</button></div>`);
+  }
+  return openDialog(`
+    <h2 id="dialog-title">Move "${esc(item.name)}"</h2>
+    <div class="pick-list" role="radiogroup" aria-label="Move to">
+      ${others.map((l, i) => `<label class="pick"><input type="radio" name="to" value="${esc(l.id)}" ${i === 0 ? 'checked' : ''}>
+        <span><b>${esc(l.title)}</b>${[l.occasion, longDate(l.eventDate)].filter(Boolean).length ? `<small>${esc([l.occasion, longDate(l.eventDate)].filter(Boolean).join(' · '))}</small>` : ''}</span></label>`).join('')}
+    </div>
+    <p class="form-error" hidden></p>
+    <div class="actions">
+      <button type="button" class="btn btn-line" data-close>Cancel</button>
+      <button type="button" class="btn btn-dark" data-ok autofocus>Move</button>
+    </div>`, (d, close) => {
+    d.querySelector('[data-ok]').addEventListener('click', async (e) => {
+      const to = d.querySelector('input[name=to]:checked')?.value;
+      const errorEl = d.querySelector('.form-error');
+      e.currentTarget.disabled = true;
+      try { close(await api('POST', `/lists/${listId}/items/${item.id}/move`, { toListId: to })); }
+      catch (err) { errorEl.textContent = err.message; errorEl.hidden = false; e.currentTarget.disabled = false; }
+    });
+  });
 }
 
 function shareDialog(list) {
@@ -895,7 +928,10 @@ function bindList(view) {
   });
   $main.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', async () => {
     const r = await itemDialog(list.id, item(b.dataset.edit));
-    if (r === 'remove') {
+    if (r === 'move') {
+      const moved = await moveDialog(list.id, item(b.dataset.edit));
+      if (moved?.items) { renderList(moved); toast(`Moved to "${moved.movedTo.title}"`); }
+    } else if (r === 'remove') {
       const ok = await confirmDialog({ title: 'Remove this gift?', message: item(b.dataset.edit).name, confirmLabel: 'Remove', danger: true });
       if (ok) run(() => api('DELETE', `${base}/items/${b.dataset.edit}`), 'Gift removed');
     } else if (r) renderList(r);

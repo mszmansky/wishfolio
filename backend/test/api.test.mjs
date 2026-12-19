@@ -368,3 +368,28 @@ test('list photo framing is saved, kept in range, and reset by a new photo', asy
   assert.equal((await sarah('POST', `/lists/${listId}/photo/${up.id}/complete`)).body.list.photoFrame, null);
   assert.equal((await sarah('PUT', `/lists/${listId}`, { title: 'Wedding', photoFrame: 'big' })).status, 400);
 });
+
+test('an unbought gift can be moved to another of the owner\'s lists', async () => {
+  const w = await wedding();
+  const birthday = (await w.sarah('POST', '/lists', { title: 'Birthday' })).body.list;
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {});
+  const r = await w.sarah('POST', `/lists/${w.listId}/items/${w.mixer}/move`, { toListId: birthday.id });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.movedTo, { id: birthday.id, title: 'Birthday' });
+  assert.ok(!r.body.items.some((i) => i.name === 'Stand mixer'));
+  assert.ok(!r.raw.includes('Alex'), 'moving says nothing about reservations');
+  const moved = (await w.sarah('GET', `/lists/${birthday.id}`)).body.items;
+  assert.equal(moved.length, 1);
+  assert.equal(moved[0].name, 'Stand mixer');
+  assert.equal(moved[0].price, 449);
+  assert.equal(moved[0].priority, 'high');
+  assert.notEqual(moved[0].id, w.mixer);
+  // Alex had reserved it on the old list: he sees it there as removed.
+  assert.equal((await w.alex('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.mixer).removed, true);
+  // A list Sarah doesn't own, or the same list, is refused; buyers can't move.
+  const alexList = (await w.alex('POST', '/lists', { title: "Alex's" })).body.list;
+  assert.equal((await w.sarah('POST', `/lists/${w.listId}/items/${w.plates}/move`, { toListId: alexList.id })).status, 403);
+  assert.equal((await w.sarah('POST', `/lists/${w.listId}/items/${w.plates}/move`, { toListId: w.listId })).status, 400);
+  assert.equal((await w.alex('POST', `/lists/${w.listId}/items/${w.plates}/move`, { toListId: alexList.id })).status, 403);
+  assert.equal((await w.sarah('POST', `/lists/${w.listId}/items/${w.mixer}/move`, { toListId: birthday.id })).status, 404);
+});

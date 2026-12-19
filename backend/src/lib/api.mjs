@@ -109,6 +109,7 @@ function route(method, path) {
     ['GET', '/lists/:id', 'getList'], ['PUT', '/lists/:id', 'updateList'], ['DELETE', '/lists/:id', 'deleteList'],
     ['POST', '/lists/:id/items', 'addItem'],
     ['PUT', '/lists/:id/items/:itemId', 'updateItem'], ['DELETE', '/lists/:id/items/:itemId', 'removeItem'],
+    ['POST', '/lists/:id/items/:itemId/move', 'moveItem'],
     ['PUT', '/lists/:id/items/:itemId/reservation', 'reserve'], ['DELETE', '/lists/:id/items/:itemId/reservation', 'release'],
     ['POST', '/lists/:id/owners', 'addOwner'], ['DELETE', '/lists/:id/owners/:who', 'removeOwner'],
     ['POST', '/lists/:id/share-code', 'newCode'],
@@ -249,6 +250,15 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       notes: str(body.notes, 'Notes', { max: 1000 }),
       imageUrl: url(body.imageUrl, 'Picture link'),
     };
+  }
+
+  // Takes a gift off a list. If someone reserved it, it stays (marked removed) so they can see it
+  // was taken off. The owner can't tell the difference: either way it's gone from their view.
+  async function takeOff(meta, item) {
+    const pk = listPk(meta.id);
+    const reserved = await repo.query(pk, `RES#${item.id}#`);
+    if (reserved.length) await repo.put({ ...item, removed: true, removedAt: iso() });
+    else await repo.batchDel([{ PK: pk, SK: item.SK }, { PK: pk, SK: `COUNT#${item.id}` }]);
   }
 
   // A gift saved with a link fills in whatever was left blank (name, price, picture) from the
@@ -450,15 +460,29 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
 
     async removeItem(user, _body, { id, itemId }) {
       const meta = await requireOwner(user, idParam(id));
-      const pk = listPk(meta.id);
-      const item = await repo.get(pk, `ITEM#${idParam(itemId)}`);
-      if (!item || item.removed) return view(user, meta, 'owner');
-      // If someone reserved it, keep it (marked removed) so they can see it was taken off the list.
-      // The owner can't tell the difference: either way it's gone from their view.
-      const reserved = await repo.query(pk, `RES#${item.id}#`);
-      if (reserved.length) await repo.put({ ...item, removed: true, removedAt: iso() });
-      else await repo.batchDel([{ PK: pk, SK: item.SK }, { PK: pk, SK: `COUNT#${item.id}` }]);
+      const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
+      if (item && !item.removed) await takeOff(meta, item);
       return view(user, meta, 'owner');
+    },
+
+    // Carries a gift over to another list the caller owns ("didn't get it for Christmas, put it on
+    // the birthday list"). The new list gets a fresh copy with no reservations; the old one loses it
+    // exactly as if it had been removed, so the owner learns nothing about reservations.
+    async moveItem(user, body, { id, itemId }) {
+      const meta = await requireOwner(user, idParam(id));
+      const toId = idParam(String(body.toListId ?? ''));
+      if (toId === meta.id) throw new HttpError(400, 'Pick a different list');
+      const target = await loadMeta(toId);
+      if (await roleOn(user, target).catch(() => null) !== 'owner') throw new HttpError(403, 'You can only move gifts to your own lists');
+      const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
+      if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
+      const count = (await repo.query(listPk(target.id), 'ITEM#')).filter((i) => !i.removed).length;
+      if (count >= MAX_ITEMS) throw new HttpError(400, `"${target.title}" already has ${MAX_ITEMS} gifts`);
+      const newId_ = newId();
+      const { PK, SK, id: _old, removed, removedAt, ...fields } = item;
+      await repo.put({ ...fields, PK: listPk(target.id), SK: `ITEM#${newId_}`, id: newId_, movedFrom: meta.id, createdAt: iso(), updatedAt: iso() });
+      await takeOff(meta, item);
+      return { ...(await view(user, meta, 'owner')), movedTo: { id: target.id, title: target.title } };
     },
 
     async reserve(user, body, { id, itemId }) {

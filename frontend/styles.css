@@ -283,6 +283,12 @@ dialog::backdrop { background: rgba(5, 25, 19, 0.7); }
 .people li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--cream-2); }
 .people .who { overflow-wrap: anywhere; }
 .people .who small { display: block; color: var(--ink-soft); }
+.pick-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; max-height: 320px; overflow: auto; }
+.pick { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid #CFC6AE; border-radius: 12px; background: #fff; cursor: pointer; }
+.pick:has(input:checked) { border-color: var(--green); outline: 2px solid var(--green); outline-offset: -1px; }
+.pick input { accent-color: var(--green); width: 18px; height: 18px; flex: none; }
+.pick span { display: flex; flex-direction: column; min-width: 0; }
+.pick small { color: var(--ink-soft); font-size: 13px; }
 .stepper { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; }
 .stepper output { font: 700 30px/1 var(--serif); min-width: 2ch; text-align: center; }
 
