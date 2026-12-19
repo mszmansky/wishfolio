@@ -208,3 +208,23 @@ test('CORS preflight requests get an empty OK without signing in', async () => {
   assert.equal(res.statusCode, 204);
   assert.equal(res.body, '');
 });
+
+test('a gift saved with a link and no picture gets the store picture', async () => {
+  const looked = [];
+  const ctx = setup({ findImage: async (u) => { looked.push(u); return u.includes('mixer') ? 'https://cdn.shop.com/mixer.jpg' : null; } });
+  const sarah = ctx.as('sarah');
+  const listId = (await sarah('POST', '/lists', { title: 'Christmas' })).body.list.id;
+  let items = (await sarah('POST', `/lists/${listId}/items`, { name: 'Mixer', url: 'https://shop.com/mixer' })).body.items;
+  assert.equal(items[0].imageUrl, 'https://cdn.shop.com/mixer.jpg');
+  const id = items[0].id;
+  // Clearing the picture without changing the link keeps it cleared.
+  items = (await sarah('PUT', `/lists/${listId}/items/${id}`, { name: 'Mixer', url: 'https://shop.com/mixer', imageUrl: '' })).body.items;
+  assert.equal(items[0].imageUrl, null);
+  assert.equal(looked.length, 1);
+  // A picture typed in is kept as is.
+  items = (await sarah('POST', `/lists/${listId}/items`, { name: 'Book', url: 'https://shop.com/mixer2', imageUrl: 'https://mine.com/b.jpg' })).body.items;
+  assert.equal(items.find((i) => i.name === 'Book').imageUrl, 'https://mine.com/b.jpg');
+  // No picture found: saved without one.
+  items = (await sarah('POST', `/lists/${listId}/items`, { name: 'Socks', url: 'https://shop.com/socks' })).body.items;
+  assert.equal(items.find((i) => i.name === 'Socks').imageUrl, null);
+});

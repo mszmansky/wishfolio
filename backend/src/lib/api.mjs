@@ -121,9 +121,10 @@ function route(method, path) {
  * @param {Function} deps.verify    (authorization header) => { sub, email }
  * @param {object} [deps.mailer]    { send({ to, subject, html, text }) }
  * @param {string} [deps.appUrl]
+ * @param {Function} [deps.findImage] (url) => picture URL or null, for gifts saved with a link but no picture
  * @param {Function} [deps.now]
  */
-export function createApi({ repo, verify, mailer, appUrl = '', now = () => new Date() }) {
+export function createApi({ repo, verify, mailer, appUrl = '', findImage, now = () => new Date() }) {
   const iso = () => now().toISOString();
 
   async function profileOf(user) {
@@ -197,6 +198,15 @@ export function createApi({ repo, verify, mailer, appUrl = '', now = () => new D
       notes: str(body.notes, 'Notes', { max: 1000 }),
       imageUrl: url(body.imageUrl, 'Picture link'),
     };
+  }
+
+  // A gift saved with a link but no picture gets the store's product picture, when it has one:
+  // on a new gift, or when an existing gift's link changes.
+  async function withPicture(fields, previousUrl) {
+    if (findImage && fields.url && !fields.imageUrl && fields.url !== previousUrl) {
+      fields.imageUrl = (await findImage(fields.url)) ?? undefined;
+    }
+    return fields;
   }
 
   function listFields(body) {
@@ -294,7 +304,8 @@ export function createApi({ repo, verify, mailer, appUrl = '', now = () => new D
       const existing = await repo.query(listPk(meta.id), 'ITEM#');
       if (existing.filter((i) => !i.removed).length >= MAX_ITEMS) throw new HttpError(400, `A list can have up to ${MAX_ITEMS} gifts`);
       const itemId = newId();
-      await repo.put({ PK: listPk(meta.id), SK: `ITEM#${itemId}`, id: itemId, ...itemFields(body), createdAt: iso(), updatedAt: iso() });
+      const fields = await withPicture(itemFields(body));
+      await repo.put({ PK: listPk(meta.id), SK: `ITEM#${itemId}`, id: itemId, ...fields, createdAt: iso(), updatedAt: iso() });
       return { status: 201, body: await view(user, meta, 'owner') };
     },
 
@@ -302,7 +313,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', now = () => new D
       const meta = await requireOwner(user, idParam(id));
       const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
       if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
-      await repo.put({ ...item, ...itemFields(body, item), updatedAt: iso() });
+      await repo.put({ ...item, ...(await withPicture(itemFields(body, item), item.url)), updatedAt: iso() });
       return view(user, meta, 'owner');
     },
 

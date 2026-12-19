@@ -2,7 +2,7 @@
 
 Gift lists you can share, where the people a list is for never see what's been reserved.
 
-- **Lists and gifts.** Make a list (a birthday, a wedding, Christmas), add gifts with a link, price, how many you'd like, a priority, a picture link and notes.
+- **Lists and gifts.** Make a list (a birthday, a wedding, Christmas), add gifts with a link, price, how many you'd like, a priority, a picture link and notes. A gift saved with a link and no picture gets the store's product picture automatically (`og:image`, structured data, or Amazon's main image; `backend/src/lib/image-finder.mjs`, which only fetches public addresses).
 - **Sharing.** Each list has a share link (`https://wishfolio.org/join/<code>`). Anyone who opens it and signs in finds the list under **Shopping for**. A new link can be made at any time; the old one stops working.
 - **Reservations.** Buyers reserve gifts (or some of a gift wanted in quantity), mark them bought, or release them. Every buyer sees who reserved what, so nobody buys the same thing twice.
 - **The surprise rule.** A list's owners never receive reservation data. The API builds the owner's view field by field from the list and its gifts only (`ownerView` in `backend/src/lib/views.mjs`), so nothing about reservations reaches an owner's browser, not even in developer tools. Unit tests check every owner response for it.
