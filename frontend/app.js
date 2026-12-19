@@ -26,6 +26,7 @@ const joinNames = (names) => (names.length <= 2 ? names.join(' & ') : `${names.s
 const ownerNames = (list) => joinNames(list.owners.map((o) => o.name || (o.email ?? '').split('@')[0] || 'someone'));
 const TINTS = ['#B5473A', '#2F6A8F', '#C08A1E', '#8C3B6E', '#3E7D5E', '#6E5A9E', '#B0603A', '#356F7A'];
 const tint = (id) => TINTS[[...String(id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+const CATEGORY_SUGGESTIONS = ['Books', 'Clothing', 'Electronics', 'Experiences', 'Games', 'Gift cards', 'Home', 'Kitchen', 'Movies', 'Music', 'Outdoors', 'Sports', 'Tools', 'Toys'];
 const DETAIL_LABELS = ['Favorite color', 'Shirt size', 'Pant size', 'Shoe size', 'Dress size', 'Ring size', 'Hat size', 'Glove size', 'Favorite store', 'Favorite restaurant', 'Hobbies', 'Allergies', 'Please no'];
 const OCCASIONS = ['Birthday', 'Wedding', 'Baby shower', 'Bridal shower', 'Christmas', 'Graduation', 'Anniversary', 'Housewarming'];
 
@@ -504,6 +505,34 @@ async function uploadListPhoto(listId, blob) {
   return api('POST', `/lists/${listId}/photo/${id}/complete`);
 }
 
+// Category suggestions: the ones already used on this list first, then common ones.
+function categoryOptions() {
+  const used = [];
+  for (const c of (listCache?.items ?? []).map((i) => i.category?.trim()).filter(Boolean)) {
+    if (!used.some((u) => u.toLowerCase() === c.toLowerCase())) used.push(c);
+  }
+  used.sort((a, b) => a.localeCompare(b));
+  return [...used, ...CATEGORY_SUGGESTIONS.filter((c) => !used.some((u) => u.toLowerCase() === c.toLowerCase()))];
+}
+
+// Gifts under a heading per category (A to Z, uncategorized last as "Other"). With no
+// categories on the list, just the gifts.
+function groupedGifts(items, card) {
+  if (!items.some((i) => i.category)) return `<div class="gift-grid">${items.map(card).join('')}</div>`;
+  const groups = new Map();
+  for (const it of items) {
+    const key = it.category?.trim() || '';
+    const k = [...groups.keys()].find((g) => g.toLowerCase() === key.toLowerCase()) ?? key;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(it);
+  }
+  const names = [...groups.keys()].sort((a, b) => (!a) - (!b) || a.localeCompare(b));
+  return names.map((n) => `<section class="cat-group">
+    <h2 class="cat-head">${esc(n || 'Other')}<span>${groups.get(n).length}</span></h2>
+    <div class="gift-grid">${groups.get(n).map(card).join('')}</div>
+  </section>`).join('');
+}
+
 function itemDialog(listId, existing) {
   const i = existing ?? {};
   const pr = i.priority ?? 'normal';
@@ -523,6 +552,8 @@ function itemDialog(listId, existing) {
           <option value="low" ${pr === 'low' ? 'selected' : ''}>Nice to have</option>
         </select>
       </div>
+      <div class="field"><label for="g-cat">Category</label><input id="g-cat" name="category" maxlength="40" list="gift-categories" value="${esc(i.category)}"></div>
+      <datalist id="gift-categories">${categoryOptions().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
       <div class="field"><label for="g-img">Picture link</label><input id="g-img" name="imageUrl" type="url" inputmode="url" placeholder="https://" value="${esc(i.imageUrl)}"></div>
       <div class="field"><label for="g-notes">Notes (size, color, model…)</label><textarea id="g-notes" name="notes" maxlength="1000">${esc(i.notes)}</textarea></div>
       <p class="form-error" hidden></p>
@@ -954,7 +985,7 @@ function renderList(view) {
       </div>
     </div>
     ${items.length
-    ? `<div class="gift-grid">${items.map(owner ? ownerCard : buyerCard).join('')}</div>`
+    ? groupedGifts(items, owner ? ownerCard : buyerCard)
     : `<p class="empty">${owner ? 'No gifts yet.' : filter === 'all' ? 'No gifts on this list yet.' : 'Nothing here.'}</p>`}
     ${owner && items.length ? `<div class="list-foot"><button type="button" class="btn btn-gold" data-add>${ICON.plus}Add gift</button></div>` : ''}`;
 

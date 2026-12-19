@@ -29,6 +29,7 @@ export function itemInfo(item) {
     price: item.price ?? null,
     qty: item.qty ?? 1,
     priority: item.priority ?? 'normal',
+    category: item.category ?? null,
     notes: item.notes ?? null,
     imageUrl: item.imageUrl ?? null,
     createdAt: item.createdAt,

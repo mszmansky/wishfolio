@@ -36,7 +36,7 @@ test('owners never receive anything about reservations', async () => {
     assert.ok(!owner.raw.includes(word), `owner response mentions "${word}"`);
   }
   assert.deepEqual(Object.keys(owner.body.items[0]).sort(),
-    ['createdAt', 'id', 'imageUrl', 'name', 'notes', 'price', 'priority', 'qty', 'url']);
+    ['category', 'createdAt', 'id', 'imageUrl', 'name', 'notes', 'price', 'priority', 'qty', 'url']);
 });
 
 test('buyers see each other\'s reservations and what is left', async () => {
@@ -408,4 +408,16 @@ test('changing the sign-in email keeps the lists and updates the owner email on 
   assert.deepEqual(owners.map((o) => o.email).sort(), ['sarah@pobox.com', 'tom@example.com']);
   assert.equal((await w.repo.get(`LIST#${w.listId}`, 'MEMBER#sarah')).email, 'sarah@pobox.com');
   assert.equal((await sarahNew('GET', `/lists/${w.listId}`)).body.role, 'owner');
+});
+
+test('gifts carry an optional category that buyers see too', async () => {
+  const w = await wedding();
+  const r = await w.sarah('PUT', `/lists/${w.listId}/items/${w.mixer}`, { name: 'Stand mixer', category: ' Kitchen ' });
+  assert.equal(r.body.items.find((i) => i.id === w.mixer).category, 'Kitchen');
+  assert.equal((await w.alex('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.mixer).category, 'Kitchen');
+  assert.equal((await w.alex('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.plates).category, null);
+  assert.equal((await w.sarah('PUT', `/lists/${w.listId}/items/${w.mixer}`, { name: 'Stand mixer', category: 'x'.repeat(41) })).status, 400);
+  const birthday = (await w.sarah('POST', '/lists', { title: 'Birthday' })).body.list;
+  await w.sarah('POST', `/lists/${w.listId}/items/${w.mixer}/move`, { toListId: birthday.id });
+  assert.equal((await w.sarah('GET', `/lists/${birthday.id}`)).body.items[0].category, 'Kitchen', 'a moved gift keeps its category');
 });

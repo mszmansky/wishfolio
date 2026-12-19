@@ -232,6 +232,9 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 .chip:hover:not([aria-pressed="true"]) { background: var(--green-2); }
 
 .list-foot { display: flex; justify-content: flex-start; margin: 28px 0 0; }
+.cat-group + .cat-group { margin-top: 34px; }
+.cat-head { display: flex; align-items: baseline; gap: 10px; font: 700 26px/1.2 var(--serif); margin: 0 0 14px; color: var(--cream); }
+.cat-head span { font: 600 14px var(--sans); color: var(--mint); }
 .gift-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; }
 .gift {
   background: var(--cream); color: var(--ink); border-radius: var(--radius); overflow: hidden;

@@ -248,6 +248,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       price: price(body.price),
       qty: int(body.qty, 'Quantity', { fallback: 1 }),
       priority,
+      category: str(body.category, 'Category', { max: 40 }),
       notes: str(body.notes, 'Notes', { max: 1000 }),
       imageUrl: url(body.imageUrl, 'Picture link'),
     };
