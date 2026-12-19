@@ -135,9 +135,10 @@ function route(method, path) {
  * @param {string} [deps.appUrl]
  * @param {Function} [deps.readLink] (url) => { name, price, imageUrl } read from a product page, or null
  * @param {object} [deps.files]     private photo storage (files.mjs)
+ * @param {object} [deps.session]   the sign-in routes (session.mjs); they need no ID token
  * @param {Function} [deps.now]
  */
-export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, now = () => new Date() }) {
+export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, session, now = () => new Date() }) {
   const iso = () => now().toISOString();
 
   // ---------- profile photo (same as Vehicle Maintenance and Occasions Address Book) ----------
@@ -679,35 +680,46 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
 
   return async function handler(event) {
     const method = event.requestContext?.http?.method ?? event.httpMethod;
-    const path = event.rawPath ?? event.path ?? '/';
+    // The website calls the API at wishfolio.org/api/... (through CloudFront); the API's own
+    // address has no /api in front.
+    const path = (event.rawPath ?? event.path ?? '/').replace(/^\/api(?=\/|$)/, '') || '/';
     try {
       // CORS preflight: the catch-all route sends OPTIONS here; API Gateway adds the CORS headers.
       if (method === 'OPTIONS') return respond(204);
-      const r = route(method, path);
-      if (!r) throw new HttpError(404, 'Not found');
-      const user = await verify(event.headers?.authorization ?? event.headers?.Authorization);
       let body = {};
       if (event.body) {
         try { body = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body); } catch { throw new HttpError(400, 'Invalid JSON'); }
         if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Invalid JSON');
       }
+      // Sign-in routes: no ID token yet, by definition.
+      const auth = /^\/auth\/(start|verify|refresh|signout)$/.exec(path);
+      if (auth) {
+        if (method !== 'POST' || !session) throw new HttpError(404, 'Not found');
+        const out = await session[auth[1]](body, event);
+        if (out && typeof out.status === 'number') return respond(out.status, out.body, out.cookies);
+        return respond(200, out);
+      }
+      const r = route(method, path);
+      if (!r) throw new HttpError(404, 'Not found');
+      const user = await verify(event.headers?.authorization ?? event.headers?.Authorization);
       const out = await handlers[r.name](user, body, r.params);
       if (out && typeof out.status === 'number') {
         return respond(out.status, out.body);
       }
       return respond(200, out);
     } catch (e) {
-      if (e instanceof HttpError) return respond(e.status, { error: e.message, ...(e.code ? { code: e.code } : {}) });
+      if (e instanceof HttpError) return respond(e.status, { error: e.message, ...(e.code ? { code: e.code } : {}), ...(e.session ? { session: e.session } : {}) });
       console.error(e);
       return respond(500, { error: 'Something went wrong. Please try again.' });
     }
   };
 }
 
-function respond(status, body) {
+function respond(status, body, cookies) {
   return {
     statusCode: status,
     headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+    ...(cookies?.length ? { cookies } : {}),
     body: body === undefined ? '' : JSON.stringify(body),
   };
 }

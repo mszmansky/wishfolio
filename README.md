@@ -9,7 +9,7 @@ Gift lists you can share, where the people a list is for never see what's been r
 - **Reservations.** Buyers reserve gifts (or some of a gift wanted in quantity), mark them bought, or release them. Every buyer sees who reserved what, so nobody buys the same thing twice.
 - **The surprise rule.** A list's owners never receive reservation data. The API builds the owner's view field by field from the list and its gifts only (`ownerView` in `backend/src/lib/views.mjs`), so nothing about reservations reaches an owner's browser, not even in developer tools. Unit tests check every owner response for it.
 - **Co-owners.** An owner can add co-owners by email (for a couple's registry). They get an email and the list appears when they next sign in. Co-owners can't see reservations either.
-- **Passwordless sign-in.** Enter your email, get a 6-digit code, done. New addresses get an account automatically. A device then stays signed in for 90 days (`StaySignedInDays` in `template.yaml`).
+- **Passwordless sign-in that stays signed in.** Enter your email, get a 6-digit code, done; new addresses get an account automatically. The 90-day Cognito refresh token is kept in an HttpOnly, Secure, SameSite=Strict cookie that wishfolio.org sets itself (`backend/src/lib/session.mjs`), never in the page, so Safari keeps it for the full 90 days (`StaySignedInDays` in `template.yaml`). Opening the site checks the cookie first and goes straight to your lists.
 - **Changing your email.** Settings → pencil next to the email: Cognito emails a code to the new address (`UpdateUserAttributes` / `VerifyUserAttribute`; the pool keeps the old address active until it's confirmed). Everything is keyed by the Cognito account ID, so lists stay put; `GET /me` carries the new address onto the profile and the owner entries of the person's lists.
 - **Help.** `frontend/help.html` explains every screen, so the screens stay free of instructions.
 
@@ -17,7 +17,7 @@ Coming later: emailing the share link from the app.
 
 ## Architecture
 
-Serverless on AWS, defined in one AWS SAM template (`template.yaml`) and deployed by `scripts/deploy.sh`, which runs the tests first. The same stack as Occasions Address Book and the Vehicle Maintenance Tracker.
+The website calls the API at `/api/...` on its own address. Serverless on AWS, defined in one AWS SAM template (`template.yaml`) and deployed by `scripts/deploy.sh`, which runs the tests first. The same stack as Occasions Address Book and the Vehicle Maintenance Tracker.
 
 ```mermaid
 flowchart LR
@@ -39,7 +39,8 @@ flowchart LR
 ```
 
 - **Frontend:** plain HTML, CSS and JavaScript modules in `frontend/` (no build step). `auth.js` talks to Cognito's JSON API directly; `app.js` is the app. Dialogs are the app's own, never the browser's.
-- **Sign-in:** Cognito on the **Essentials** feature plan, which passwordless email codes need. `SignUp` with no password for new addresses (the `ConfirmSignUp` session signs them straight in); `InitiateAuth` with `USER_AUTH` and `EMAIL_OTP` for everyone else. Refresh tokens last 90 days. Cognito sends through SES with the app's own email design (`CognitoMessageFunction`).
+- **Sign-in:** Cognito on the **Essentials** feature plan, which passwordless email codes need. The API's `/auth/*` routes do the Cognito calls: `SignUp` with no password for new addresses (the `ConfirmSignUp` session signs them straight in), `InitiateAuth` with `USER_AUTH` and `EMAIL_OTP` for everyone else. They put the 90-day refresh token in an HttpOnly cookie and hand the page only short-lived ID and access tokens (kept in memory); `/auth/refresh` turns the cookie into fresh ones. Cognito sends through SES with the app's own email design (`CognitoMessageFunction`).
+- **One address:** CloudFront serves the website and, under `/api/*`, the API, so the sign-in cookie is the site's own (first-party). A CloudFront Function (`SiteRouter`) serves the app for paths like `/join/<code>` and sends www to the main domain.
 - **API:** one Lambda (`backend/src/handlers/api.mjs`) behind an HTTP API; every route needs a Cognito ID token.
 - **Data:** one DynamoDB table; the key layout is described at the top of `backend/src/lib/repo.mjs`. Reservations are written in a transaction with a per-gift count, so two people can't reserve more than the quantity wanted.
 
@@ -47,6 +48,7 @@ flowchart LR
 
 | Route | Who | |
 |---|---|---|
+| `POST /auth/start`, `/auth/verify`, `/auth/refresh`, `/auth/signout` | anyone (no token) | sign-in; sets and clears the 90-day cookie |
 | `GET /me`, `PUT /me` | anyone signed in | profile (name) and your lists |
 | `POST /lists` | anyone | new list |
 | `GET /lists/:id` | owners, buyers | owner view or buyer view |

@@ -113,8 +113,9 @@ BUCKET="$(output WebBucketName)"
 DIST_ID="$(output DistributionId)"
 
 # config.js is only rewritten when its contents change, so it isn't uploaded every time.
+# The website calls the API through its own address (/api), so the sign-in cookie is its own.
 NEW_CONFIG="window.APP_CONFIG = {
-  apiUrl: '${API_URL}',
+  apiUrl: '/api',
   region: '${REGION}',
   userPoolId: '$(output UserPoolId)',
   userPoolClientId: '$(output UserPoolClientId)',

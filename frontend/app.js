@@ -8,7 +8,7 @@
 import { createAuth } from './auth.js';
 
 const config = window.APP_CONFIG ?? {};
-const auth = createAuth({ region: config.region, userPoolClientId: config.userPoolClientId });
+const auth = createAuth({ apiUrl: config.apiUrl, region: config.region });
 const $main = document.getElementById('main');
 const $nav = document.getElementById('topnav');
 const $dialog = document.getElementById('dialog');
@@ -236,7 +236,7 @@ function renderSignIn({ joining = false } = {}) {
           <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required autofocus>
         </div>
         <p class="form-error" hidden></p>
-        <button type="submit" class="btn btn-dark" style="width:100%">Email me a code</button>
+        <button type="submit" class="btn btn-dark" style="width:100%">Continue</button>
       </form>
       <div class="auth-links"><a href="/help.html" class="linkish">Help</a></div>
     </section>` : `
