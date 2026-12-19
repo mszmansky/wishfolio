@@ -83,3 +83,15 @@ test('the link reader follows a short link to the product page', async () => {
   assert.deepEqual(await createLinkReader({ fetchImpl, resolve })('https://a.co/d/abc'), { name: 'Remote', price: 99, imageUrl: null });
   assert.equal(await createImageFinder({ fetchImpl, resolve })('https://a.co/d/abc'), null);
 });
+
+test('names come out with HTML character codes turned into the real characters', () => {
+  const page = (title) => `<meta property="og:title" content="${title}">`;
+  assert.equal(extractDetails(page('All The World&#8217;s A Stage'), 'https://www.rush.com/a').name, 'All The World\u2019s A Stage');
+  assert.equal(extractDetails(page('Rock &amp;#8211; Live'), 'https://x.com/').name, 'Rock \u2013 Live');
+  assert.equal(extractDetails(page('Caf&eacute; Mug &mdash; 12&nbsp;oz &trade;'), 'https://x.com/').name, 'Caf\u00e9 Mug \u2014 12 oz \u2122');
+  assert.equal(extractDetails(page('Tom &#x27;n&#X27; Jerry &quot;Box&quot;'), 'https://x.com/').name, 'Tom \'n\' Jerry "Box"');
+  assert.equal(extractDetails('<title>Fish &amp; Chips</title>', 'https://x.com/').name, 'Fish & Chips');
+  assert.equal(extractDetails(page('R&amp;D &unknown; &#0; ok'), 'https://x.com/').name, 'R&D &unknown; &#0; ok');
+  const ld = '<script type="application/ld+json">{"@type":"Product","name":"Mother&#8217;s Day Card"}</script>';
+  assert.equal(extractDetails(ld, 'https://x.com/').name, 'Mother\u2019s Day Card');
+});

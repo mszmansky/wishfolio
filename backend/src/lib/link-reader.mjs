@@ -13,7 +13,33 @@ const MAX_BYTES = 1_500_000;
 const TIMEOUT_MS = 5000;
 const MAX_REDIRECTS = 3;
 
-const decode = (s) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&#x2F;/gi, '/').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+// HTML character references: numbered ones (&#8217; &#x2019;) and the named ones product pages
+// use. Pages sometimes double-encode (&amp;#8217;), so a second pass catches those.
+const NAMED = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ',
+  lsquo: '\u2018', rsquo: '\u2019', sbquo: '\u201A', ldquo: '\u201C', rdquo: '\u201D', bdquo: '\u201E',
+  ndash: '\u2013', mdash: '\u2014', hellip: '\u2026', bull: '\u2022', middot: '\u00B7', prime: '\u2032', Prime: '\u2033',
+  trade: '\u2122', reg: '\u00AE', copy: '\u00A9', deg: '\u00B0', times: '\u00D7', divide: '\u00F7', frac12: '\u00BD', frac14: '\u00BC', frac34: '\u00BE',
+  cent: '\u00A2', pound: '\u00A3', euro: '\u20AC', yen: '\u00A5', sect: '\u00A7', para: '\u00B6', laquo: '\u00AB', raquo: '\u00BB',
+  iexcl: '\u00A1', iquest: '\u00BF', szlig: '\u00DF', ntilde: '\u00F1', Ntilde: '\u00D1', ccedil: '\u00E7', Ccedil: '\u00C7',
+};
+// Accented letters: &eacute; &Uuml; ...
+for (const [mark, combining] of Object.entries({ acute: '\u0301', grave: '\u0300', circ: '\u0302', uml: '\u0308', tilde: '\u0303', ring: '\u030A' })) {
+  for (const l of 'aeiouyAEIOUYn') NAMED[`${l}${mark}`] = (l + combining).normalize('NFC');
+}
+function decodeOnce(s) {
+  return s.replace(/&(#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,8});/gi, (m, ref) => {
+    if (ref[0] === '#') {
+      const code = ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
+      return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : m;
+    }
+    return NAMED[ref] ?? m;
+  });
+}
+const decode = (s) => {
+  const once = decodeOnce(s);
+  return /&(#\d|#x|[a-z]+;)/i.test(once) ? decodeOnce(once) : once;
+};
 
 function attrs(tag) {
   const out = {};
