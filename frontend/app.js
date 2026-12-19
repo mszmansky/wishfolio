@@ -32,7 +32,7 @@ const ICON = {
   gift: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>',
   plus: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   more: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
-  chevron: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>',
+  chevron: '<svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   trash: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
   share: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
 };
@@ -171,15 +171,19 @@ function renderNav() {
   $nav.innerHTML = `
     <a href="/" data-nav class="nav-text" ${location.pathname === '/' ? 'aria-current="page"' : ''}>My lists</a>
     <div class="account">
-      <button type="button" class="account-btn" aria-haspopup="menu" aria-expanded="false">${avatarHtml(me?.profile, email, 28)}<span>${esc(email)}</span>${ICON.chevron}</button>
+      <button type="button" class="user-chip" aria-haspopup="menu" aria-expanded="false">
+        ${avatarHtml(me?.profile, email, 32)}
+        <span class="user-text">${me?.profile?.name ? `<span class="user-name">${esc(me.profile.name)}</span>` : ''}<span class="user-email">${esc(email)}</span></span>
+        ${ICON.chevron}
+      </button>
       <div class="menu" role="menu" hidden>
         <button type="button" role="menuitem" data-act="settings">Settings</button>
-        <a role="menuitem" href="/help.html">Help</a>
+        <a role="menuitem" href="/help.html" target="_blank" rel="noopener">Help</a>
         <hr>
         <button type="button" role="menuitem" data-act="signout">Sign out</button>
       </div>
     </div>`;
-  const btn = $nav.querySelector('.account-btn');
+  const btn = $nav.querySelector('.user-chip');
   const menu = $nav.querySelector('.menu');
   const toggle = (open) => { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
   btn.addEventListener('click', (e) => { e.stopPropagation(); const open = menu.hidden; closeMenus(); toggle(open); });

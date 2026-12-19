@@ -50,14 +50,17 @@ button { cursor: pointer; }
 .topnav a.btn-gold, .topnav a.btn-gold:hover { color: var(--green); }
 
 .account { position: relative; }
-.account-btn {
-  display: flex; align-items: center; gap: 8px; max-width: 340px;
-  border: 1px solid var(--green-line); background: var(--green-2); color: var(--cream);
-  border-radius: 12px; padding: 9px 14px; font-size: 14px; font-weight: 600;
+.user-chip {
+  display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 300px;
+  background: none; border: 0; padding: 3px 10px 3px 3px; border-radius: 999px;
+  color: var(--cream); text-align: left;
 }
-.account-btn { padding-left: 6px; }
-.account-btn > span:not(.avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
+.user-chip:hover, .user-chip[aria-expanded="true"] { background: var(--green-2); }
+.user-chip .chevron { flex: none; color: var(--mint); transition: transform .15s; }
+.user-chip[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+.user-text { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.user-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.user-email { font-size: 12px; color: var(--mint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* ---------- profile photo ---------- */
 .avatar { border-radius: 50%; object-fit: cover; flex: none; display: block; background: var(--cream-2); }
 .avatar-stack { position: relative; flex: none; display: block; }
@@ -75,6 +78,7 @@ button { cursor: pointer; }
 }
 .avatar-remove:hover, .avatar-remove:focus-visible { color: var(--danger); border-color: var(--danger); background: #FBE3DF; }
 .avatar-row label.btn { cursor: pointer; }
+
 .menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 200px;
   background: var(--cream); color: var(--ink); border-radius: 12px; padding: 6px;
@@ -260,7 +264,7 @@ dialog::backdrop { background: rgba(5, 25, 19, 0.7); }
   main { padding: 4px 16px 48px; }
   .topnav { gap: 12px; }
   .topnav .nav-text { display: none; }
-  .account-btn { max-width: 160px; }
+  .user-chip { max-width: 190px; }
   .stats { text-align: left; }
   .field-row { grid-template-columns: 1fr; }
   .gift-grid, .list-grid { grid-template-columns: 1fr; }
