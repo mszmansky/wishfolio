@@ -110,6 +110,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 .btn-line:hover { background: var(--cream-2); color: var(--ink); }
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger:hover { background: #8C2A22; color: #fff; }
+.btn.icon-only { width: 44px; padding: 0; }
+.btn.icon-only svg { width: 17px; height: 17px; }
+.del-btn, .btn.del-btn { color: #DC2626; }
+.btn.del-btn:hover, .btn.del-btn:focus-visible { color: #DC2626; border-color: #DC2626; background: #FDECEC; }
 .btn-small { min-height: 36px; padding: 6px 12px; font-size: 14px; }
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;

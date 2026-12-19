@@ -34,6 +34,7 @@ const ICON = {
   more: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   chevron: '<svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   trash: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  trashBtn: '<svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path d="M2.5 4h11M6.5 4V2.75c0-.4.3-.75.75-.75h1.5c.4 0 .75.35.75.75V4M4 4l.6 9.1c.05.5.45.9 1 .9h4.8c.55 0 .95-.4 1-.9L12 4M6.75 6.75v4.5M9.25 6.75v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   share: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
 };
 
@@ -371,7 +372,7 @@ function itemDialog(listId, existing) {
       <div class="field"><label for="g-notes">Notes (size, color, model…)</label><textarea id="g-notes" name="notes" maxlength="1000">${esc(i.notes)}</textarea></div>
       <p class="form-error" hidden></p>
       <div class="actions">
-        ${existing ? '<button type="button" class="btn btn-line" data-remove>Remove</button><span class="spacer"></span>' : ''}
+        ${existing ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove title="Remove gift" aria-label="Remove gift">${ICON.trashBtn}</button><span class="spacer"></span>` : ''}
         <button type="button" class="btn btn-line" data-close>Cancel</button>
         <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Add gift'}</button>
       </div>
