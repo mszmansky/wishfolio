@@ -79,10 +79,13 @@ function contentImage(head, baseUrl, name) {
     const h = parseInt(a.height, 10);
     if ((w && w < 150) || (h && h < 150)) continue;
     const label = `${a.alt ?? ''} ${a.title ?? ''} ${decodeURIComponent(new URL(url).pathname.split('/').pop())}`;
-    const matched = words(label).filter((x) => want.has(x)).length;
+    // Each product-name word counts once, however often the alt text and file name repeat it.
+    const matched = new Set(words(label).filter((x) => want.has(x))).size;
     let score = matched * 3;
-    if (/cover|main|hero|product|primary|featured|large/i.test(label)) score += 2;
-    if (/back|rear|thumb|small|mini|tiny/i.test(label)) score -= 3;
+    if (/(^|[^a-z])(front|cover|main|hero|product|primary|featured|large)([^a-z]|$)/i.test(label)) score += 2;
+    // A back or rear view is never the picture we want while a front one exists.
+    if (/(^|[^a-z])(back|rear|reverse|inside|inner|interior)([^a-z]|$)/i.test(label)) score -= 20;
+    if (/(^|[^a-z])(thumb|thumbnail|small|mini|tiny)([^a-z]|$)/i.test(label)) score -= 3;
     if (/\/uploads\/|\/products?\/|\/images?\/|cdn/i.test(url)) score += 1;
     score -= i++ * 0.01; // earlier on the page wins a tie
     if (matched && (!best || score > best.score)) best = { url, score };

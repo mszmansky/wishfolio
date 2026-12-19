@@ -125,3 +125,21 @@ test('product names that contain filter words are not mistaken for logos or spac
   assert.equal(extractDetails(p('Flagstone Coasters', 'flagstone-coasters.jpg'), 'https://s.com/').imageUrl, 'https://s.com/img/flagstone-coasters.jpg');
   assert.equal(extractDetails(p('Wool Blanket', 'site-logo.png'), 'https://s.com/').imageUrl, null);
 });
+
+test('the front cover wins even when the back cover repeats the name more often', () => {
+  // Like rush.com's Hold Your Fire page.
+  const page = `<meta property="og:title" content="Hold Your Fire — Rush.com"><title>Hold Your Fire | Rush.com</title>
+    <meta property="og:image" content="https://www.rush.com/wp-content/themes/rush/assets/img/rush.png">
+    <img src="https://www.rush.com/wp-content/themes/rush/assets/img/rush.png" alt="RUSH">
+    <img src="https://www.rush.com/wp-content/uploads/2014/12/album_fire_front-600x600.jpg" alt="RUSH Hold Your Fire Cover">
+    <img src="https://www.rush.com/wp-content/uploads/2014/12/hold-your-fire-back-cover-600x600.jpg" alt="RUSH Hold Your Fire Back">
+    <img src="https://googleads.g.doubleclick.net/pagead/viewthroughconversion/979879715/?value=0&amp;guid=ON&amp;script=0" alt="">`;
+  assert.equal(extractDetails(page, 'https://www.rush.com/albums/hold-your-fire/').imageUrl,
+    'https://www.rush.com/wp-content/uploads/2014/12/album_fire_front-600x600.jpg');
+  // Back listed first: still the front.
+  const flipped = page.replace(/(<img[^>]*album_fire_front[^>]*>)\s*(<img[^>]*back-cover[^>]*>)/, '$2$1');
+  assert.equal(extractDetails(flipped, 'https://www.rush.com/albums/hold-your-fire/').imageUrl,
+    'https://www.rush.com/wp-content/uploads/2014/12/album_fire_front-600x600.jpg');
+  // A "backpack" is not a back view.
+  assert.equal(extractDetails('<title>Hiking Backpack</title><img src="/p/hiking-backpack.jpg" alt="Hiking backpack" width="600">', 'https://s.com/').imageUrl, 'https://s.com/p/hiking-backpack.jpg');
+});
