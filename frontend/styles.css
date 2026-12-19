@@ -203,6 +203,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 .stat.gold b { color: var(--gold); }
 .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
+.details { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin: 22px 0 0; }
+.details div { background: var(--green-2); border: 1px solid var(--green-line); border-radius: 12px; padding: 10px 14px; min-width: 0; }
+.details dt { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mint); }
+.details dd { margin: 2px 0 0; font-weight: 600; color: var(--cream); overflow-wrap: anywhere; }
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin: 24px 0 22px; }
 .chips { display: flex; gap: 10px; flex-wrap: wrap; }
 .chip {
@@ -247,6 +251,12 @@ dialog {
   width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 40px); padding: 0; border: 0;
   border-radius: 20px; background: var(--cream); color: var(--ink); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
 }
+dialog { overflow: auto; }
+.details-edit { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
+.details-edit legend { font-size: 14px; font-weight: 700; color: var(--ink); padding: 0; margin-bottom: 6px; }
+.detail-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 44px; gap: 8px; margin-bottom: 8px; }
+.detail-row input { min-height: 44px; padding: 8px 12px; border-radius: 10px; border: 1px solid #CFC6AE; background: #fff; color: var(--ink); min-width: 0; }
+.detail-row input:focus { outline: 3px solid var(--gold); outline-offset: 0; border-color: var(--green); }
 dialog::backdrop { background: rgba(5, 25, 19, 0.7); }
 .dlg { padding: 26px 26px 22px; }
 .dlg h2 { font: 600 26px/1.2 var(--serif); margin: 0 0 18px; }

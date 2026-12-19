@@ -14,6 +14,7 @@ export const MAX_LISTS = 50;     // lists one person can own
 export const MAX_ITEMS = 300;    // gifts on one list
 export const MAX_OWNERS = 6;     // owners and pending co-owners on one list
 export const MAX_QTY = 99;
+export const MAX_DETAILS = 30;  // label/value details on one list (sizes, favorite color...)
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ID = /^[a-z0-9]{1,40}$/;
 const CODE = /^[A-Za-z0-9]{6,20}$/;
@@ -259,9 +260,28 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     return fields;
   }
 
+  // Free-form label/value pairs ("Shirt size": "L"). Blank rows are dropped; order is kept.
+  function details(v) {
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v)) throw new HttpError(400, 'Details must be a list');
+    const out = [];
+    for (const d of v) {
+      if (!d || typeof d !== 'object') throw new HttpError(400, 'Each detail needs a label and a value');
+      const label = str(d.label, 'Detail label', { max: 60 });
+      const value = str(d.value, `Value for "${label ?? 'detail'}"`, { max: 300 });
+      if (!label && !value) continue;
+      if (!label) throw new HttpError(400, `Give "${value}" a label`);
+      if (!value) throw new HttpError(400, `Fill in a value for "${label}"`);
+      out.push({ label, value });
+    }
+    if (out.length > MAX_DETAILS) throw new HttpError(400, `A list can have up to ${MAX_DETAILS} details`);
+    return out;
+  }
+
   function listFields(body) {
     return {
       title: str(body.title, 'List name', { max: 120, required: true }),
+      details: details(body.details),
       occasion: str(body.occasion, 'Occasion', { max: 60 }),
       eventDate: date(body.eventDate, 'Date'),
       notes: str(body.notes, 'Notes', { max: 1000 }),

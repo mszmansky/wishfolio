@@ -26,6 +26,7 @@ const joinNames = (names) => (names.length <= 2 ? names.join(' & ') : `${names.s
 const ownerNames = (list) => joinNames(list.owners.map((o) => o.name || (o.email ?? '').split('@')[0] || 'someone'));
 const TINTS = ['#B5473A', '#2F6A8F', '#C08A1E', '#8C3B6E', '#3E7D5E', '#6E5A9E', '#B0603A', '#356F7A'];
 const tint = (id) => TINTS[[...String(id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+const DETAIL_LABELS = ['Favorite color', 'Shirt size', 'Pant size', 'Shoe size', 'Dress size', 'Ring size', 'Hat size', 'Glove size', 'Favorite store', 'Favorite restaurant', 'Hobbies', 'Allergies', 'Please no'];
 const OCCASIONS = ['Birthday', 'Wedding', 'Baby shower', 'Bridal shower', 'Christmas', 'Graduation', 'Anniversary', 'Housewarming'];
 
 const ICON = {
@@ -329,6 +330,14 @@ function renderHome() {
 }
 
 // ---------- list dialogs ----------
+function detailRow(dt) {
+  return `<div class="detail-row">
+    <input data-label name="detailLabel" list="detail-labels" maxlength="60" placeholder="Label" aria-label="Label" value="${esc(dt.label)}">
+    <input data-value name="detailValue" maxlength="300" placeholder="Value" aria-label="Value" value="${esc(dt.value)}">
+    <button type="button" class="btn btn-line icon-only del-btn" data-remove-detail title="Remove detail" aria-label="Remove detail">${ICON.trashBtn}</button>
+  </div>`;
+}
+
 function listDialog(existing) {
   const l = existing ?? {};
   let pending = null; // a photo chosen for a new list, uploaded once the list exists
@@ -349,13 +358,21 @@ function listDialog(existing) {
         <div class="field"><label for="f-date">Date</label><input id="f-date" name="eventDate" type="date" value="${esc(l.eventDate)}"></div>
       </div>
       <datalist id="occasions">${OCCASIONS.map((o) => `<option value="${o}">`).join('')}</datalist>
+      <datalist id="detail-labels">${DETAIL_LABELS.map((o) => `<option value="${o}">`).join('')}</datalist>
+      <fieldset class="details-edit">
+        <legend>Details</legend>
+        <div data-detail-rows>${(l.details ?? []).map(detailRow).join('')}</div>
+        <button type="button" class="btn btn-line btn-small" data-add-detail>${ICON.plus}Add detail</button>
+      </fieldset>
       <div class="field"><label for="f-notes">Notes for gift givers</label><textarea id="f-notes" name="notes" maxlength="1000">${esc(l.notes)}</textarea></div>
       <p class="form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-line" data-close>Cancel</button>
         <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Create list'}</button>
       </div>
-    </form>`, async (v) => {
+    </form>`, async (form, d) => {
+    const v = { ...form, details: [...d.querySelectorAll('.detail-row')].map((r) => ({ label: r.querySelector('[data-label]').value, value: r.querySelector('[data-value]').value })) };
+    delete v.detailLabel; delete v.detailValue;
     if (existing) { const saved = await api('PUT', `/lists/${existing.id}`, v); latest = null; return saved; }
     const created = await api('POST', '/lists', v);
     if (!pending) return created;
@@ -391,6 +408,12 @@ function listDialog(existing) {
       });
     }
     bind();
+    const rows = d.querySelector('[data-detail-rows]');
+    d.querySelector('[data-add-detail]').addEventListener('click', () => {
+      rows.insertAdjacentHTML('beforeend', detailRow({}));
+      rows.lastElementChild.querySelector('[data-label]').focus();
+    });
+    rows.addEventListener('click', (e) => { e.target.closest('[data-remove-detail]')?.closest('.detail-row').remove(); });
     $dialog.addEventListener('close', () => { if (latest && listCache?.list.id === existing?.id) renderList(latest); }, { once: true });
   });
 }
@@ -740,6 +763,7 @@ function renderList(view) {
       </div>
       <div class="stats">${stats}</div>
     </section>
+    ${list.details?.length ? `<dl class="details">${list.details.map((dt) => `<div><dt>${esc(dt.label)}</dt><dd>${esc(dt.value)}</dd></div>`).join('')}</dl>` : ''}
     <div class="toolbar">
       ${owner
     ? `<div class="hero-actions"><button type="button" class="btn btn-gold" id="add">${ICON.plus}Add gift</button>

@@ -324,3 +324,19 @@ test('list photo: owners set it, everyone on the list sees it, and it goes with 
   await sarah('DELETE', `/lists/${listId}`);
   assert.equal(files.objects.size, 0, 'deleting the list deletes its photo');
 });
+
+test('lists carry free-form details that everyone on the list sees', async () => {
+  const w = await wedding();
+  const details = [{ label: 'Favorite color', value: 'Green' }, { label: 'Shirt size', value: 'L' }, { label: '', value: '' }, { label: 'Shoe size', value: '10.5 wide' }];
+  const r = await w.sarah('PUT', `/lists/${w.listId}`, { title: 'Sarah & Tom', details });
+  assert.equal(r.status, 200);
+  const expected = [{ label: 'Favorite color', value: 'Green' }, { label: 'Shirt size', value: 'L' }, { label: 'Shoe size', value: '10.5 wide' }];
+  assert.deepEqual(r.body.list.details, expected);
+  assert.deepEqual((await w.alex('GET', `/lists/${w.listId}`)).body.list.details, expected);
+  assert.equal((await w.sarah('PUT', `/lists/${w.listId}`, { title: 'x', details: [{ label: 'Hat size', value: '' }] })).status, 400);
+  assert.equal((await w.sarah('PUT', `/lists/${w.listId}`, { title: 'x', details: [{ label: '', value: 'XL' }] })).status, 400);
+  assert.equal((await w.sarah('PUT', `/lists/${w.listId}`, { title: 'x', details: 'nope' })).status, 400);
+  assert.equal((await w.alex('PUT', `/lists/${w.listId}`, { title: 'x', details })).status, 403);
+  const created = (await w.sarah('POST', '/lists', { title: 'Birthday', details: [{ label: 'Ring size', value: '7' }] })).body;
+  assert.deepEqual(created.list.details, [{ label: 'Ring size', value: '7' }]);
+});

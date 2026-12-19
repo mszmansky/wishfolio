@@ -3,6 +3,7 @@
 Gift lists you can share, where the people a list is for never see what's been reserved.
 
 - **Lists and gifts.** Make a list (a birthday, a wedding, Christmas), add gifts with a link, price, how many you'd like, a priority, a picture link and notes. Pasting just a product link fills in the name, price and picture (`POST /link-details` for the Add gift dialog, and again on save for anything left blank). The reader (`backend/src/lib/link-reader.mjs`) uses Open Graph tags, schema.org Product data and Amazon's own title, price and main image, follows short links like `a.co`, and only fetches public addresses.
+- **Details.** Each list has free-form label/value details (favorite color, sizes; up to 30), edited in New list / Edit list and shown under the list's title to everyone on it.
 - **List photo.** Owners can give a list a photo (scaled to 1600px wide in the browser, stored privately, shown to everyone on the list through signed links). It's the banner on the list page and the cover on its card.
 - **Sharing.** Each list has a share link (`https://wishfolio.org/join/<code>`). Anyone who opens it and signs in finds the list under **Shopping for**. A new link can be made at any time; the old one stops working.
 - **Reservations.** Buyers reserve gifts (or some of a gift wanted in quantity), mark them bought, or release them. Every buyer sees who reserved what, so nobody buys the same thing twice.
