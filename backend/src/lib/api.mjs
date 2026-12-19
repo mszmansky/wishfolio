@@ -111,6 +111,8 @@ function route(method, path) {
     ['PUT', '/lists/:id/items/:itemId/reservation', 'reserve'], ['DELETE', '/lists/:id/items/:itemId/reservation', 'release'],
     ['POST', '/lists/:id/owners', 'addOwner'], ['DELETE', '/lists/:id/owners/:who', 'removeOwner'],
     ['POST', '/lists/:id/share-code', 'newCode'],
+    ['POST', '/lists/:id/photo', 'listPhotoUpload'], ['POST', '/lists/:id/photo/:pid/complete', 'listPhotoComplete'],
+    ['DELETE', '/lists/:id/photo', 'listPhotoRemove'],
     ['DELETE', '/lists/:id/membership', 'leave'],
     ['POST', '/join/:code', 'join'],
     ['POST', '/link-details', 'linkDetails'],
@@ -155,6 +157,11 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       gravatarUrl: gravatarUrl(user.email),
     };
   }
+
+  // A list's photo: same rules as profile photos; anyone on the list sees it through a signed link.
+  const LIST_PHOTO_MAX = 8 * 1024 * 1024;
+  const listPhotoKey = (listId, id) => `lists/${listId}/${id}.jpg`;
+  const photoLink = async (meta) => (meta?.photo && files ? files.signDownload(meta.photo.key, { name: 'list', type: meta.photo.type }) : null);
 
   async function profileOf(user) {
     return repo.get(userPk(user.sub), 'PROFILE');
@@ -202,6 +209,12 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
   }
 
   async function view(user, meta, role) {
+    const out = await baseView(user, meta, role);
+    out.list.photoUrl = await photoLink(meta);
+    return out;
+  }
+
+  async function baseView(user, meta, role) {
     if (role === 'owner') {
       const items = await repo.query(listPk(meta.id), 'ITEM#');
       return ownerView({ meta, items, me: user });
@@ -268,13 +281,14 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       const links = await repo.query(userPk(user.sub), 'LIST#');
       const metas = links.length ? await repo.batchGet(links.map((l) => ({ PK: listPk(l.listId), SK: 'META' }))) : [];
       const byId = new Map(metas.map((m) => [m.id, m]));
-      const lists = links.filter((l) => byId.has(l.listId)).map((l) => {
+      const lists = await Promise.all(links.filter((l) => byId.has(l.listId)).map(async (l) => {
         const m = byId.get(l.listId);
         return {
           id: m.id, title: m.title, occasion: m.occasion ?? null, eventDate: m.eventDate ?? null,
           role: l.role, ownerNames: (m.owners ?? []).map((o) => o.name || o.email.split('@')[0]),
+          photoUrl: await photoLink(m),
         };
-      });
+      }));
       return { profile: await profileOut(user, profile), lists };
     },
 
@@ -371,6 +385,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       for (const e of meta.pendingOwners ?? []) keys.push({ PK: emailPk(e), SK: `OWNINV#${meta.id}` });
       if (meta.shareCode) keys.push({ PK: sharePk(meta.shareCode), SK: 'SHARE' });
       await repo.batchDel(keys);
+      if (meta.photo && files) await files.remove([meta.photo.key]).catch((e) => console.error('List photo', e));
       return { status: 204 };
     },
 
@@ -492,6 +507,42 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       await repo.put(meta);
       await repo.batchDel([{ PK: listPk(meta.id), SK: `MEMBER#${who}` }, { PK: userPk(who), SK: `LIST#${meta.id}` }]);
       if (who === user.sub) return { status: 204 };
+      return view(user, meta, 'owner');
+    },
+
+    async listPhotoUpload(user, body, { id }) {
+      needFiles();
+      const meta = await requireOwner(user, idParam(id));
+      if (body.type !== 'image/jpeg') throw new HttpError(400, 'Upload the photo as a JPEG');
+      const size = Number(body.size);
+      if (!Number.isInteger(size) || size < 1) throw new HttpError(400, 'File size is required');
+      if (size > LIST_PHOTO_MAX) throw new HttpError(400, 'List photos can be up to 8 MB');
+      const pid = newId();
+      return { id: pid, uploadUrl: await files.signUpload(listPhotoKey(meta.id, pid), { type: 'image/jpeg', size }) };
+    },
+
+    async listPhotoComplete(user, _body, { id, pid }) {
+      needFiles();
+      const meta = await requireOwner(user, idParam(id));
+      if (!/^[a-f0-9]{16}$/.test(pid ?? '')) throw new HttpError(400, 'Invalid upload');
+      const key = listPhotoKey(meta.id, pid);
+      const size = await files.size(key);
+      if (size === null) throw new HttpError(409, 'The upload did not finish. Please try again.');
+      if (size > LIST_PHOTO_MAX) { await files.remove([key]); throw new HttpError(400, 'List photos can be up to 8 MB'); }
+      const old = meta.photo?.key;
+      meta.photo = { key, type: 'image/jpeg', updatedAt: iso() };
+      meta.updatedAt = iso();
+      await repo.put(meta);
+      if (old && old !== key) await files.remove([old]);
+      return view(user, meta, 'owner');
+    },
+
+    async listPhotoRemove(user, _body, { id }) {
+      const meta = await requireOwner(user, idParam(id));
+      if (meta.photo && files) await files.remove([meta.photo.key]);
+      delete meta.photo;
+      meta.updatedAt = iso();
+      await repo.put(meta);
       return view(user, meta, 'owner');
     },
 

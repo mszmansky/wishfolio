@@ -303,7 +303,7 @@ function listCard(l) {
   const bits = [l.occasion, longDate(l.eventDate)].filter(Boolean).join(' · ');
   const who = l.role === 'buyer' ? `For ${joinNames(l.ownerNames)}` : bits;
   return `<a class="list-card" href="/list/${esc(l.id)}" data-nav>
-    <div class="band" style="background:${tint(l.id)}">${ICON.gift}</div>
+    <div class="band ${l.photoUrl ? 'has-photo' : ''}" style="background:${tint(l.id)}">${l.photoUrl ? `<img src="${esc(l.photoUrl)}" alt="" loading="lazy">` : ICON.gift}</div>
     <div class="body">
       <h3>${esc(l.title)}</h3>
       <span class="meta">${esc(who)}</span>
@@ -331,8 +331,17 @@ function renderHome() {
 // ---------- list dialogs ----------
 function listDialog(existing) {
   const l = existing ?? {};
+  let pending = null; // a photo chosen for a new list, uploaded once the list exists
+  let latest = null;  // the list after a photo change, so the page can redraw on Cancel too
+  const photoBox = (url) => `
+      <div class="list-photo-preview">${url ? `<img src="${esc(url)}" alt="">` : ICON.gift}</div>
+      <div class="foot-btns">
+        <label class="btn btn-line btn-small"><input type="file" data-list-photo accept="image/jpeg,image/png,image/webp,image/heic,.heic" hidden>${url ? 'Change photo' : 'Add photo'}</label>
+        ${url ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove-list-photo title="Remove photo" aria-label="Remove photo">${ICON.trashBtn}</button>` : ''}
+      </div>`;
   return formDialog(`
     <h2 id="dialog-title">${existing ? 'Edit list' : 'New list'}</h2>
+    <div class="list-photo-row" data-photo-row>${photoBox(l.photoUrl)}</div>
     <form novalidate>
       <div class="field"><label for="f-title">List name</label><input id="f-title" name="title" maxlength="120" required value="${esc(l.title)}" autofocus></div>
       <div class="field-row">
@@ -346,7 +355,66 @@ function listDialog(existing) {
         <button type="button" class="btn btn-line" data-close>Cancel</button>
         <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Create list'}</button>
       </div>
-    </form>`, (v) => (existing ? api('PUT', `/lists/${existing.id}`, v) : api('POST', '/lists', v)));
+    </form>`, async (v) => {
+    if (existing) { const saved = await api('PUT', `/lists/${existing.id}`, v); latest = null; return saved; }
+    const created = await api('POST', '/lists', v);
+    if (!pending) return created;
+    try { return await uploadListPhoto(created.list.id, pending); } catch (err) { toast(err.message, { error: true }); return created; }
+  }, (d) => {
+    const row = d.querySelector('[data-photo-row]');
+    let previewUrl = null;
+    const show = (url) => { row.innerHTML = photoBox(url); bind(); };
+    function bind() {
+      row.querySelector('[data-list-photo]').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        let blob;
+        try { blob = await scaledJpeg(file); } catch { toast("That image couldn't be read. Try a JPEG or PNG.", { error: true }); return; }
+        if (!existing) {
+          pending = blob;
+          if (previewUrl) URL.revokeObjectURL(previewUrl);
+          previewUrl = URL.createObjectURL(blob);
+          return show(previewUrl);
+        }
+        row.classList.add('busy');
+        try { latest = await uploadListPhoto(existing.id, blob); show(latest.list.photoUrl); toast('Photo updated'); }
+        catch (err) { toast(err.message, { error: true }); }
+        finally { row.classList.remove('busy'); }
+      });
+      row.querySelector('[data-remove-list-photo]')?.addEventListener('click', async () => {
+        if (!existing) { pending = null; return show(null); }
+        row.classList.add('busy');
+        try { latest = await api('DELETE', `/lists/${existing.id}/photo`); show(null); toast('Photo removed'); }
+        catch (err) { toast(err.message, { error: true }); }
+        finally { row.classList.remove('busy'); }
+      });
+    }
+    bind();
+    $dialog.addEventListener('close', () => { if (latest && listCache?.list.id === existing?.id) renderList(latest); }, { once: true });
+  });
+}
+
+// List photos keep their shape; big ones are scaled down to 1600px wide and saved as JPEG.
+async function scaledJpeg(file, maxW = 1600) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, maxW / bitmap.width);
+  const w = Math.round(bitmap.width * scale);
+  const h = Math.round(bitmap.height * scale);
+  const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close?.();
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not process that image'))), 'image/jpeg', 0.86));
+}
+
+async function uploadListPhoto(listId, blob) {
+  const { id, uploadUrl } = await api('POST', `/lists/${listId}/photo`, { type: 'image/jpeg', size: blob.size });
+  const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: blob });
+  if (!put.ok) throw new Error(`Photo upload failed (${put.status})`);
+  return api('POST', `/lists/${listId}/photo/${id}/complete`);
 }
 
 function itemDialog(listId, existing) {
@@ -662,6 +730,7 @@ function renderList(view) {
   const chip = (key, label) => `<button type="button" class="chip" data-filter="${key}" aria-pressed="${filter === key}">${label}</button>`;
 
   $main.innerHTML = `
+    ${list.photoUrl ? `<img class="list-banner" src="${esc(list.photoUrl)}" alt="">` : ''}
     <section class="list-hero">
       <div>
         ${eyebrow ? `<span class="eyebrow">${esc(eyebrow)}</span>` : ''}

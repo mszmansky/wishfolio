@@ -3,6 +3,7 @@
 Gift lists you can share, where the people a list is for never see what's been reserved.
 
 - **Lists and gifts.** Make a list (a birthday, a wedding, Christmas), add gifts with a link, price, how many you'd like, a priority, a picture link and notes. Pasting just a product link fills in the name, price and picture (`POST /link-details` for the Add gift dialog, and again on save for anything left blank). The reader (`backend/src/lib/link-reader.mjs`) uses Open Graph tags, schema.org Product data and Amazon's own title, price and main image, follows short links like `a.co`, and only fetches public addresses.
+- **List photo.** Owners can give a list a photo (scaled to 1600px wide in the browser, stored privately, shown to everyone on the list through signed links). It's the banner on the list page and the cover on its card.
 - **Sharing.** Each list has a share link (`https://wishfolio.org/join/<code>`). Anyone who opens it and signs in finds the list under **Shopping for**. A new link can be made at any time; the old one stops working.
 - **Reservations.** Buyers reserve gifts (or some of a gift wanted in quantity), mark them bought, or release them. Every buyer sees who reserved what, so nobody buys the same thing twice.
 - **The surprise rule.** A list's owners never receive reservation data. The API builds the owner's view field by field from the list and its gifts only (`ownerView` in `backend/src/lib/views.mjs`), so nothing about reservations reaches an owner's browser, not even in developer tools. Unit tests check every owner response for it.
@@ -52,6 +53,8 @@ flowchart LR
 | `PUT`/`DELETE /lists/:id/items/:itemId/reservation` | buyers | reserve (`qty`, `status`: reserved or purchased), release |
 | `POST /lists/:id/owners`, `DELETE /lists/:id/owners/:subOrEmail` | owners | co-owners |
 | `POST /lists/:id/share-code` | owners | new share link |
+| `POST /lists/:id/photo`, `POST /lists/:id/photo/:pid/complete`, `DELETE /lists/:id/photo` | owners | list photo |
+| `POST /me/avatar`, `POST /me/avatar/:aid/complete`, `DELETE /me/avatar` | anyone | profile photo |
 | `DELETE /lists/:id/membership` | owners, buyers | leave a list |
 | `POST /join/:code` | anyone | open a share link |
 | `POST /link-details` | anyone | name, price and picture read from a product link |

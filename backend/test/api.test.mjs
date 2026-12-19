@@ -293,3 +293,34 @@ test('the profile carries the Gravatar address for the sign-in email', async () 
   const me = (await ctx.as('mike', 'mike.szmansky@gmail.com')('GET', '/me')).body.profile;
   assert.equal(me.gravatarUrl, gravatarUrl('mike.szmansky@gmail.com'));
 });
+
+test('list photo: owners set it, everyone on the list sees it, and it goes with the list', async () => {
+  const { createFakeFiles } = await import('./helpers.mjs');
+  const files = createFakeFiles();
+  const ctx = setup({ files });
+  const sarah = ctx.as('sarah');
+  const alex = ctx.as('alex');
+  const created = (await sarah('POST', '/lists', { title: 'Wedding' })).body;
+  const listId = created.list.id;
+  assert.equal(created.list.photoUrl, null);
+  await alex('POST', `/join/${created.list.shareCode}`);
+
+  assert.equal((await alex('POST', `/lists/${listId}/photo`, { type: 'image/jpeg', size: 100 })).status, 403);
+  assert.equal((await sarah('POST', `/lists/${listId}/photo`, { type: 'image/png', size: 100 })).status, 400);
+  const up = (await sarah('POST', `/lists/${listId}/photo`, { type: 'image/jpeg', size: 5000 })).body;
+  files.put(`lists/${listId}/${up.id}.jpg`, 5000);
+  const v = (await sarah('POST', `/lists/${listId}/photo/${up.id}/complete`)).body;
+  const link = `https://download.test/lists/${listId}/${up.id}.jpg`;
+  assert.equal(v.list.photoUrl, link);
+  assert.equal((await alex('GET', `/lists/${listId}`)).body.list.photoUrl, link);
+  assert.equal((await alex('GET', '/me')).body.lists[0].photoUrl, link);
+  assert.equal((await ctx.as('stranger')('GET', `/lists/${listId}`)).status, 404);
+
+  assert.equal((await sarah('DELETE', `/lists/${listId}/photo`)).body.list.photoUrl, null);
+  assert.equal(files.objects.size, 0);
+  const again = (await sarah('POST', `/lists/${listId}/photo`, { type: 'image/jpeg', size: 10 })).body;
+  files.put(`lists/${listId}/${again.id}.jpg`, 10);
+  await sarah('POST', `/lists/${listId}/photo/${again.id}/complete`);
+  await sarah('DELETE', `/lists/${listId}`);
+  assert.equal(files.objects.size, 0, 'deleting the list deletes its photo');
+});
