@@ -1,0 +1,734 @@
+// Wishfolio single-page app: plain JavaScript, no framework.
+//
+// Paths:  /             welcome (signed out) or your lists
+//         /signin       email-code sign-in
+//         /list/<id>    a list: the owner view or the buyer view, whichever the API returns
+//         /join/<code>  a share link: signs you in if needed, then adds the list to "Shopping for"
+
+import { createAuth } from './auth.js';
+
+const config = window.APP_CONFIG ?? {};
+const auth = createAuth({ region: config.region, userPoolClientId: config.userPoolClientId });
+const $main = document.getElementById('main');
+const $nav = document.getElementById('topnav');
+const $dialog = document.getElementById('dialog');
+const $toast = document.getElementById('toast');
+
+let me = null; // { profile, lists } once signed in
+let listCache = null; // the list page's last API response
+let filter = 'all';
+
+// ---------- helpers ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => (n == null ? '' : n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: n % 1 ? 2 : 0 }));
+const longDate = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
+const joinNames = (names) => (names.length <= 2 ? names.join(' & ') : `${names.slice(0, -1).join(', ')} & ${names.at(-1)}`);
+const ownerNames = (list) => joinNames(list.owners.map((o) => o.name || (o.email ?? '').split('@')[0] || 'someone'));
+const TINTS = ['#B5473A', '#2F6A8F', '#C08A1E', '#8C3B6E', '#3E7D5E', '#6E5A9E', '#B0603A', '#356F7A'];
+const tint = (id) => TINTS[[...String(id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+const OCCASIONS = ['Birthday', 'Wedding', 'Baby shower', 'Bridal shower', 'Christmas', 'Graduation', 'Anniversary', 'Housewarming'];
+
+const ICON = {
+  gift: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>',
+  plus: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  more: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  chevron: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>',
+  share: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
+};
+
+function toast(message, { error = false } = {}) {
+  $toast.textContent = message;
+  $toast.classList.toggle('error', error);
+  $toast.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { $toast.hidden = true; }, error ? 6000 : 3000);
+}
+
+function navigate(path, { replace = false } = {}) {
+  if (replace) history.replaceState(null, '', path); else history.pushState(null, '', path);
+  render();
+}
+
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-nav]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  navigate(a.getAttribute('href'));
+});
+window.addEventListener('popstate', () => render());
+
+// Any click outside an open menu (or Escape) closes it.
+function closeMenus() {
+  document.querySelectorAll('.menu').forEach((m) => { m.hidden = true; });
+  document.querySelectorAll('[aria-haspopup="menu"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+document.addEventListener('click', closeMenus);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+
+// ---------- API ----------
+async function api(method, path, body) {
+  const session = await auth.getSession();
+  if (!session) { navigate('/signin', { replace: true }); throw new Error('Please sign in'); }
+  let res;
+  try {
+    res = await fetch(`${config.apiUrl}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${session.idToken}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error("Can't reach Wishfolio. Check your connection and try again.");
+  }
+  if (res.status === 204) return null;
+  const json = await res.json().catch(() => ({}));
+  if (res.status === 401) { await auth.signOut(); throw new Error(json.error || 'Please sign in again'); }
+  if (!res.ok) {
+    const err = new Error(json.error || 'Something went wrong. Please try again.');
+    err.status = res.status;
+    err.code = json.code;
+    throw err;
+  }
+  return json;
+}
+
+// ---------- dialogs (always the app's own, never the browser's) ----------
+function openDialog(html, bind) {
+  return new Promise((resolve) => {
+    $dialog.innerHTML = `<div class="dlg">${html}</div>`;
+    const close = (value) => {
+      $dialog.removeEventListener('cancel', onCancel);
+      if ($dialog.open) $dialog.close();
+      resolve(value);
+    };
+    const onCancel = (e) => { e.preventDefault(); close(undefined); };
+    $dialog.addEventListener('cancel', onCancel);
+    $dialog.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => close(undefined)));
+    bind?.($dialog, close);
+    $dialog.showModal();
+    $dialog.querySelector('[autofocus]')?.focus();
+  });
+}
+
+function confirmDialog({ title, message, confirmLabel = 'OK', danger = false }) {
+  return openDialog(`
+    <h2 id="dialog-title">${esc(title)}</h2>
+    ${message ? `<p>${esc(message)}</p>` : ''}
+    <div class="actions">
+      <button type="button" class="btn btn-line" data-close>Cancel</button>
+      <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-dark'}" data-ok autofocus>${esc(confirmLabel)}</button>
+    </div>`, (d, close) => d.querySelector('[data-ok]').addEventListener('click', () => close(true)));
+}
+
+// A form in a dialog: `submit(values)` runs on Save; throwing shows the error and keeps it open.
+function formDialog(html, submit, bind) {
+  return openDialog(html, (d, close) => {
+    const form = d.querySelector('form');
+    const errorEl = d.querySelector('.form-error');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('[type=submit]');
+      btn.disabled = true;
+      errorEl.hidden = true;
+      try {
+        close(await submit(Object.fromEntries(new FormData(form)), d) ?? true);
+      } catch (err) {
+        errorEl.textContent = err.message;
+        errorEl.hidden = false;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    bind?.(d, close);
+  });
+}
+
+// ---------- header ----------
+function renderNav() {
+  const session = auth.current();
+  if (!session) {
+    $nav.innerHTML = `<a href="/help.html" class="nav-text">Help</a>
+      <a href="/signin" data-nav class="btn btn-gold btn-small">Sign in</a>`;
+    return;
+  }
+  const email = me?.profile.email ?? session.user.email;
+  $nav.innerHTML = `
+    <a href="/" data-nav class="nav-text" ${location.pathname === '/' ? 'aria-current="page"' : ''}>My lists</a>
+    <div class="account">
+      <button type="button" class="account-btn" aria-haspopup="menu" aria-expanded="false"><span>${esc(email)}</span>${ICON.chevron}</button>
+      <div class="menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-act="settings">Settings</button>
+        <a role="menuitem" href="/help.html">Help</a>
+        <hr>
+        <button type="button" role="menuitem" data-act="signout">Sign out</button>
+      </div>
+    </div>`;
+  const btn = $nav.querySelector('.account-btn');
+  const menu = $nav.querySelector('.menu');
+  const toggle = (open) => { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); const open = menu.hidden; closeMenus(); toggle(open); });
+  menu.querySelector('[data-act=settings]').addEventListener('click', () => { toggle(false); settingsDialog(); });
+  menu.querySelector('[data-act=signout]').addEventListener('click', async () => {
+    toggle(false);
+    me = null;
+    await auth.signOut();
+    navigate('/', { replace: true });
+  });
+}
+
+// ---------- signed out ----------
+function renderWelcome() {
+  $main.innerHTML = `
+    <section class="welcome">
+      <div>
+        <h1>Gift lists that keep the surprise.</h1>
+        <p>Share your list with family and friends. They can see what's been reserved, so nobody buys the same gift twice. You never see who bought what.</p>
+        <a href="/signin" data-nav class="btn btn-gold">Get started</a>
+      </div>
+      <div class="welcome-art" aria-hidden="true">
+        ${['#B5473A', '#2F6A8F', '#C08A1E', '#8C3B6E'].map((c) => `<div style="background:${c}">${ICON.gift}</div>`).join('')}
+      </div>
+    </section>`;
+}
+
+function renderSignIn({ joining = false } = {}) {
+  const step = auth.pendingEmail() ? 'code' : 'email';
+  $main.innerHTML = step === 'email' ? `
+    <section class="auth-card">
+      <h1>${joining ? 'Sign in to see the list' : 'Sign in'}</h1>
+      <form id="email-form" novalidate>
+        <div class="field">
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required autofocus>
+        </div>
+        <p class="form-error" hidden></p>
+        <button type="submit" class="btn btn-dark" style="width:100%">Email me a code</button>
+      </form>
+      <div class="auth-links"><a href="/help.html" class="linkish">Help</a></div>
+    </section>` : `
+    <section class="auth-card">
+      <h1>Check your email</h1>
+      <p class="sub">Code sent to <b>${esc(auth.pendingEmail())}</b></p>
+      <form id="code-form" novalidate>
+        <div class="field">
+          <label for="code">6-digit code</label>
+          <input id="code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required autofocus>
+        </div>
+        <p class="form-error" hidden></p>
+        <button type="submit" class="btn btn-dark" style="width:100%">Sign in</button>
+      </form>
+      <div class="auth-links">
+        <button type="button" class="linkish" id="resend">Send a new code</button>
+        <button type="button" class="linkish" id="other-email">Use a different email</button>
+      </div>
+    </section>`;
+  $main.querySelector('[autofocus]')?.focus();
+  const form = $main.querySelector('form');
+  const errorEl = form.querySelector('.form-error');
+  const fail = (err) => { errorEl.textContent = err.message; errorEl.hidden = false; };
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    errorEl.hidden = true;
+    try {
+      if (step === 'email') {
+        await auth.sendCode(form.email.value);
+        renderSignIn({ joining });
+      } else {
+        await auth.verifyCode(form.code.value); // SIGNED_IN event takes it from here
+      }
+    } catch (err) {
+      if (err.code === 'NeedsSecondCode') { renderSignIn({ joining }); toast(err.message); } else fail(err);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $main.querySelector('#resend')?.addEventListener('click', async () => {
+    try { await auth.resend(); toast('New code sent'); } catch (err) { fail(err); }
+  });
+  $main.querySelector('#other-email')?.addEventListener('click', () => { auth.cancel(); renderSignIn({ joining }); });
+}
+
+// First sign-in: a name, so buyers' reservations and owners' lists show who they are.
+function renderNamePrompt() {
+  $main.innerHTML = `
+    <section class="auth-card">
+      <h1>What's your name?</h1>
+      <form id="name-form" novalidate>
+        <div class="field">
+          <label for="name">Your name</label>
+          <input id="name" name="name" autocomplete="name" maxlength="80" required autofocus>
+        </div>
+        <p class="form-error" hidden></p>
+        <button type="submit" class="btn btn-dark" style="width:100%">Continue</button>
+      </form>
+    </section>`;
+  $main.querySelector('#name').focus();
+  const form = $main.querySelector('form');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errorEl = form.querySelector('.form-error');
+    try {
+      const { profile } = await api('PUT', '/me', { name: form.name.value });
+      me.profile = profile;
+      render();
+    } catch (err) { errorEl.textContent = err.message; errorEl.hidden = false; }
+  });
+}
+
+// ---------- home ----------
+function listCard(l) {
+  const bits = [l.occasion, longDate(l.eventDate)].filter(Boolean).join(' · ');
+  const who = l.role === 'buyer' ? `For ${joinNames(l.ownerNames)}` : bits;
+  return `<a class="list-card" href="/list/${esc(l.id)}" data-nav>
+    <div class="band" style="background:${tint(l.id)}">${ICON.gift}</div>
+    <div class="body">
+      <h3>${esc(l.title)}</h3>
+      <span class="meta">${esc(who)}</span>
+      ${l.role === 'buyer' && bits ? `<span class="meta">${esc(bits)}</span>` : ''}
+    </div>
+  </a>`;
+}
+
+function renderHome() {
+  const mine = me.lists.filter((l) => l.role === 'owner');
+  const shopping = me.lists.filter((l) => l.role === 'buyer');
+  $main.innerHTML = `
+    <div class="section-head"><h2>My lists</h2></div>
+    <div class="list-grid">
+      ${mine.map(listCard).join('')}
+      <button type="button" class="new-card" id="new-list">${ICON.plus}New list</button>
+    </div>
+    ${shopping.length ? `<div class="section-head"><h2>Shopping for</h2></div><div class="list-grid">${shopping.map(listCard).join('')}</div>` : ''}`;
+  $main.querySelector('#new-list').addEventListener('click', async () => {
+    const created = await listDialog();
+    if (created) navigate(`/list/${created.list.id}`);
+  });
+}
+
+// ---------- list dialogs ----------
+function listDialog(existing) {
+  const l = existing ?? {};
+  return formDialog(`
+    <h2 id="dialog-title">${existing ? 'Edit list' : 'New list'}</h2>
+    <form novalidate>
+      <div class="field"><label for="f-title">List name</label><input id="f-title" name="title" maxlength="120" required value="${esc(l.title)}" autofocus></div>
+      <div class="field-row">
+        <div class="field"><label for="f-occ">Occasion</label><input id="f-occ" name="occasion" maxlength="60" list="occasions" value="${esc(l.occasion)}"></div>
+        <div class="field"><label for="f-date">Date</label><input id="f-date" name="eventDate" type="date" value="${esc(l.eventDate)}"></div>
+      </div>
+      <datalist id="occasions">${OCCASIONS.map((o) => `<option value="${o}">`).join('')}</datalist>
+      <div class="field"><label for="f-notes">Notes for gift givers</label><textarea id="f-notes" name="notes" maxlength="1000">${esc(l.notes)}</textarea></div>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Create list'}</button>
+      </div>
+    </form>`, (v) => (existing ? api('PUT', `/lists/${existing.id}`, v) : api('POST', '/lists', v)));
+}
+
+function itemDialog(listId, existing) {
+  const i = existing ?? {};
+  const pr = i.priority ?? 'normal';
+  return formDialog(`
+    <h2 id="dialog-title">${existing ? 'Edit gift' : 'Add a gift'}</h2>
+    <form novalidate>
+      <div class="field"><label for="g-name">Gift</label><input id="g-name" name="name" maxlength="200" required value="${esc(i.name)}" autofocus></div>
+      <div class="field"><label for="g-url">Link</label><input id="g-url" name="url" type="url" inputmode="url" placeholder="https://" value="${esc(i.url)}"></div>
+      <div class="field-row">
+        <div class="field"><label for="g-price">Price</label><input id="g-price" name="price" inputmode="decimal" placeholder="$" value="${esc(i.price)}"></div>
+        <div class="field"><label for="g-qty">How many</label><input id="g-qty" name="qty" type="number" min="1" max="99" value="${esc(i.qty ?? 1)}"></div>
+      </div>
+      <div class="field"><label for="g-pri">Priority</label>
+        <select id="g-pri" name="priority">
+          <option value="high" ${pr === 'high' ? 'selected' : ''}>Most wanted</option>
+          <option value="normal" ${pr === 'normal' ? 'selected' : ''}>Normal</option>
+          <option value="low" ${pr === 'low' ? 'selected' : ''}>Nice to have</option>
+        </select>
+      </div>
+      <div class="field"><label for="g-img">Picture link</label><input id="g-img" name="imageUrl" type="url" inputmode="url" placeholder="https://" value="${esc(i.imageUrl)}"></div>
+      <div class="field"><label for="g-notes">Notes (size, color, model…)</label><textarea id="g-notes" name="notes" maxlength="1000">${esc(i.notes)}</textarea></div>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        ${existing ? '<button type="button" class="btn btn-line" data-remove>Remove</button><span class="spacer"></span>' : ''}
+        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Add gift'}</button>
+      </div>
+    </form>`,
+  (v) => (existing ? api('PUT', `/lists/${listId}/items/${existing.id}`, v) : api('POST', `/lists/${listId}/items`, v)),
+  (d, close) => d.querySelector('[data-remove]')?.addEventListener('click', () => close('remove')));
+}
+
+function shareDialog(list) {
+  const link = `${location.origin}/join/${list.shareCode}`;
+  return openDialog(`
+    <h2 id="dialog-title">Share this list</h2>
+    <div class="field">
+      <label for="s-link">Share link</label>
+      <div class="copy-row"><input id="s-link" readonly value="${esc(link)}"><button type="button" class="btn btn-dark" data-copy autofocus>Copy</button></div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-line" data-new>New link</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-dark" data-close>Done</button>
+    </div>`, (d, close) => {
+    d.querySelector('[data-copy]').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch { d.querySelector('#s-link').select(); }
+    });
+    d.querySelector('[data-new]').addEventListener('click', () => close('new'));
+  });
+}
+
+function ownersDialog(view) {
+  const { list } = view;
+  return openDialog(`
+    <h2 id="dialog-title">List owners</h2>
+    <ul class="people">
+      ${list.owners.map((o) => `<li><span class="who">${esc(o.name || o.email)}${o.name ? `<small>${esc(o.email)}</small>` : ''}</span>
+        ${list.owners.length > 1 ? `<button type="button" class="btn btn-line btn-small" data-remove="${esc(o.sub)}">${o.sub === view.me.sub ? 'Leave' : 'Remove'}</button>` : ''}</li>`).join('')}
+      ${list.pendingOwners.map((e) => `<li><span class="who">${esc(e)}<small>Invited</small></span>
+        <button type="button" class="btn btn-line btn-small" data-remove="${esc(e)}">Cancel</button></li>`).join('')}
+    </ul>
+    <form novalidate>
+      <div class="field"><label for="o-email">Add a co-owner by email</label>
+        <div class="copy-row"><input id="o-email" name="email" type="email" autocomplete="off" required><button type="submit" class="btn btn-dark">Add</button></div>
+      </div>
+      <p class="form-error" hidden></p>
+    </form>
+    <div class="actions"><button type="button" class="btn btn-dark" data-close>Done</button></div>`, (d, close) => {
+    const form = d.querySelector('form');
+    const errorEl = d.querySelector('.form-error');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const v = await api('POST', `/lists/${list.id}/owners`, { email: form.email.value });
+        close({ view: v, added: form.email.value });
+      } catch (err) { errorEl.textContent = err.message; errorEl.hidden = false; }
+    });
+    d.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => close({ remove: b.dataset.remove })));
+  });
+}
+
+function settingsDialog() {
+  const p = me?.profile ?? {};
+  return formDialog(`
+    <h2 id="dialog-title">Settings</h2>
+    <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true">Profile</button></div>
+    <form novalidate>
+      <div class="field"><label for="p-name">Name</label><input id="p-name" name="name" maxlength="80" required value="${esc(p.name)}" autofocus></div>
+      <div class="field"><label for="p-email">Email</label><input id="p-email" value="${esc(p.email)}" readonly></div>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="submit" class="btn btn-dark">Save</button>
+      </div>
+    </form>`, async (v) => {
+    const { profile } = await api('PUT', '/me', { name: v.name });
+    me.profile = profile;
+    toast('Saved');
+    if (location.pathname.startsWith('/list/')) render();
+  });
+}
+
+function qtyDialog(item) {
+  const max = item.left + (item.mine?.qty ?? 0);
+  let n = item.mine?.qty ?? 1;
+  return openDialog(`
+    <h2 id="dialog-title">${esc(item.name)}</h2>
+    <p>${item.qty} wanted · ${item.left} still open</p>
+    <div class="stepper">
+      <button type="button" class="btn btn-line" data-step="-1" aria-label="One fewer">−</button>
+      <output aria-live="polite">${n}</output>
+      <button type="button" class="btn btn-line" data-step="1" aria-label="One more">+</button>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-line" data-close>Cancel</button>
+      <button type="button" class="btn btn-dark" data-ok autofocus>Reserve</button>
+    </div>`, (d, close) => {
+    const out = d.querySelector('output');
+    d.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
+      n = Math.min(max, Math.max(1, n + Number(b.dataset.step)));
+      out.textContent = n;
+    }));
+    d.querySelector('[data-ok]').addEventListener('click', () => close(n));
+  });
+}
+
+// ---------- list page ----------
+function art(item) {
+  return `<div class="gift-art" style="background:${tint(item.id)}">
+    ${item.imageUrl ? `<img src="${esc(item.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+    ${item.imageUrl ? '' : ICON.gift}
+    ${item.removed ? '<span class="flag removed">Removed</span>' : item.priority === 'high' ? '<span class="flag">Most wanted</span>' : ''}
+  </div>`;
+}
+
+function giftHead(item) {
+  return `<div class="gift-title"><h3>${esc(item.name)}</h3>${item.price != null ? `<span class="price">${money(item.price)}</span>` : ''}</div>
+    ${item.notes ? `<p class="gift-notes">${esc(item.notes)}</p>` : ''}
+    ${item.url ? `<div class="gift-links"><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">View online</a></div>` : ''}`;
+}
+
+function ownerCard(item) {
+  return `<article class="gift">
+    ${art(item)}
+    <div class="gift-body">
+      ${giftHead(item)}
+      <div class="gift-foot">
+        <span class="note-muted">${item.qty > 1 ? `${item.qty} wanted` : item.priority === 'low' ? 'Nice to have' : ''}</span>
+        <button type="button" class="btn btn-line btn-small" data-edit="${esc(item.id)}">Edit</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function buyerFoot(item) {
+  const id = esc(item.id);
+  const many = item.qty > 1;
+  if (item.removed) {
+    return `<span class="note-muted">Taken off the list</span>
+      <button type="button" class="btn btn-line btn-small" data-release="${id}">Let it go</button>`;
+  }
+  if (item.mine) {
+    const count = many ? ` (${item.mine.qty})` : '';
+    if (item.mine.status === 'purchased') {
+      return `<span class="badge bought">Bought by you${count}</span>
+        <div class="foot-btns"><button type="button" class="btn btn-line btn-small" data-unbuy="${id}">Undo</button></div>`;
+    }
+    return `<span class="badge mine">Reserved by you${count}</span>
+      <div class="foot-btns">
+        ${many && item.left > 0 ? `<button type="button" class="btn btn-line btn-small" data-reserve="${id}">Change</button>` : ''}
+        <button type="button" class="btn btn-line btn-small" data-release="${id}">Release</button>
+        <button type="button" class="btn btn-dark btn-small" data-buy="${id}">Bought it</button>
+      </div>`;
+  }
+  if (item.left > 0) {
+    return `<span class="note-ok">${many ? `${item.left} of ${item.qty} open` : 'Available'}</span>
+      <button type="button" class="btn btn-dark" data-reserve="${id}">Reserve</button>`;
+  }
+  const names = [...new Set(item.others.map((o) => o.name))];
+  return `<span class="note-muted">${esc(joinNames(names))}</span>
+    <span class="badge">${item.status === 'purchased' ? 'Purchased' : 'Reserved'}</span>`;
+}
+
+function buyerCard(item) {
+  return `<article class="gift ${!item.mine && item.left === 0 ? 'dim' : ''}">
+    ${art(item)}
+    <div class="gift-body">${giftHead(item)}<div class="gift-foot">${buyerFoot(item)}</div></div>
+  </article>`;
+}
+
+function renderList(view) {
+  listCache = view;
+  const { list, role } = view;
+  const owner = role === 'owner';
+  const eyebrow = [list.occasion, longDate(list.eventDate)].filter(Boolean).join(' · ');
+  const order = { high: 0, normal: 1, low: 2 };
+  let items = [...view.items].sort((a, b) => (order[a.priority] - order[b.priority]) || a.createdAt.localeCompare(b.createdAt));
+  let stats;
+  if (owner) {
+    stats = `<div class="stat"><b>${items.length}</b><span>${items.length === 1 ? 'gift' : 'gifts'}</span></div>`;
+  } else {
+    const live = items.filter((i) => !i.removed);
+    const open = live.filter((i) => i.left > 0).length;
+    stats = `<div class="stat"><b>${live.length}</b><span>${live.length === 1 ? 'gift' : 'gifts'}</span></div>
+      <div class="stat gold"><b>${open}</b><span>still open</span></div>`;
+    if (filter === 'open') items = items.filter((i) => !i.removed && i.left > 0);
+    if (filter === 'mine') items = items.filter((i) => i.mine);
+  }
+  const chip = (key, label) => `<button type="button" class="chip" data-filter="${key}" aria-pressed="${filter === key}">${label}</button>`;
+
+  $main.innerHTML = `
+    <section class="list-hero">
+      <div>
+        ${eyebrow ? `<span class="eyebrow">${esc(eyebrow)}</span>` : ''}
+        <h1>${esc(list.title)}</h1>
+        <p class="by">${owner ? (list.owners.length > 1 ? `Your list with ${esc(joinNames(list.owners.filter((o) => o.sub !== view.me.sub).map((o) => o.name || o.email)))}` : 'Your list') : `Shopping for ${esc(ownerNames(list))}`}</p>
+        ${list.notes ? `<p class="list-notes">${esc(list.notes)}</p>` : ''}
+      </div>
+      <div class="stats">${stats}</div>
+    </section>
+    <div class="toolbar">
+      ${owner
+    ? `<div class="hero-actions"><button type="button" class="btn btn-gold" id="add">${ICON.plus}Add gift</button>
+         <button type="button" class="btn btn-ghost" id="share">${ICON.share}Share</button></div>`
+    : `<div class="chips" role="group" aria-label="Show">${chip('all', 'All gifts')}${chip('open', 'Available')}${chip('mine', 'Reserved by me')}</div>`}
+      <div class="account">
+        <button type="button" class="icon-btn" id="list-menu" aria-label="More" aria-haspopup="menu" aria-expanded="false">${ICON.more}</button>
+        <div class="menu" role="menu" hidden>
+          ${owner ? `<button type="button" role="menuitem" data-act="edit">Edit list</button>
+            <button type="button" role="menuitem" data-act="owners">Owners</button><hr>
+            <button type="button" role="menuitem" data-act="delete">Delete list</button>`
+    : '<button type="button" role="menuitem" data-act="leave">Leave this list</button>'}
+        </div>
+      </div>
+    </div>
+    ${items.length
+    ? `<div class="gift-grid">${items.map(owner ? ownerCard : buyerCard).join('')}</div>`
+    : `<p class="empty">${owner ? 'No gifts yet.' : filter === 'all' ? 'No gifts on this list yet.' : 'Nothing here.'}</p>`}`;
+
+  bindList(view);
+}
+
+function bindList(view) {
+  const { list } = view;
+  const base = `/lists/${list.id}`;
+  const run = async (fn, done) => {
+    try {
+      const next = await fn();
+      if (next) renderList(next);
+      if (done) toast(done);
+    } catch (err) {
+      toast(err.message, { error: true });
+      if (err.status === 409 || err.status === 404) loadList(list.id);
+    }
+  };
+  const item = (id) => view.items.find((i) => i.id === id);
+
+  $main.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.filter; renderList(view); }));
+  $main.querySelector('#add')?.addEventListener('click', async () => {
+    const next = await itemDialog(list.id);
+    if (next) renderList(next);
+  });
+  $main.querySelector('#share')?.addEventListener('click', async function share() {
+    const r = await shareDialog(list);
+    if (r !== 'new') return;
+    const ok = await confirmDialog({ title: 'Make a new share link?', message: "The current link will stop working. People who already joined keep the list.", confirmLabel: 'Make new link' });
+    if (!ok) return shareDialog(list);
+    try {
+      const next = await api('POST', `${base}/share-code`);
+      renderList(next);
+      shareDialog(next.list);
+    } catch (err) { toast(err.message, { error: true }); }
+  });
+  $main.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', async () => {
+    const r = await itemDialog(list.id, item(b.dataset.edit));
+    if (r === 'remove') {
+      const ok = await confirmDialog({ title: 'Remove this gift?', message: item(b.dataset.edit).name, confirmLabel: 'Remove', danger: true });
+      if (ok) run(() => api('DELETE', `${base}/items/${b.dataset.edit}`), 'Gift removed');
+    } else if (r) renderList(r);
+  }));
+  $main.querySelectorAll('[data-reserve]').forEach((b) => b.addEventListener('click', async () => {
+    const it = item(b.dataset.reserve);
+    let qty = 1;
+    if (it.qty > 1) { qty = await qtyDialog(it); if (!qty) return; }
+    run(() => api('PUT', `${base}/items/${it.id}/reservation`, { qty }), 'Reserved');
+  }));
+  $main.querySelectorAll('[data-release]').forEach((b) => b.addEventListener('click', async () => {
+    const ok = await confirmDialog({ title: 'Release this gift?', message: 'It goes back on the list for someone else.', confirmLabel: 'Release' });
+    if (ok) run(() => api('DELETE', `${base}/items/${b.dataset.release}/reservation`), 'Released');
+  }));
+  $main.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => run(() => api('PUT', `${base}/items/${b.dataset.buy}/reservation`, { status: 'purchased' }), 'Marked as bought')));
+  $main.querySelectorAll('[data-unbuy]').forEach((b) => b.addEventListener('click', () => run(() => api('PUT', `${base}/items/${b.dataset.unbuy}/reservation`, { status: 'reserved' }))));
+
+  const menuBtn = $main.querySelector('#list-menu');
+  const menu = menuBtn.nextElementSibling;
+  const toggle = (open) => { menu.hidden = !open; menuBtn.setAttribute('aria-expanded', String(open)); };
+  menuBtn.addEventListener('click', (e) => { e.stopPropagation(); const open = menu.hidden; closeMenus(); toggle(open); });
+  menu.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (!act) return;
+    toggle(false);
+    if (act === 'edit') {
+      const next = await listDialog(list);
+      if (next) renderList(next);
+    } else if (act === 'owners') {
+      await manageOwners(view);
+    } else if (act === 'delete') {
+      const ok = await confirmDialog({ title: 'Delete this list?', message: `"${list.title}" and its gifts will be deleted for everyone. This can't be undone.`, confirmLabel: 'Delete list', danger: true });
+      if (!ok) return;
+      try { await api('DELETE', base); me = null; navigate('/', { replace: true }); toast('List deleted'); } catch (err) { toast(err.message, { error: true }); }
+    } else if (act === 'leave') {
+      const ok = await confirmDialog({ title: 'Leave this list?', message: "Gifts you reserved but haven't bought go back on the list.", confirmLabel: 'Leave', danger: true });
+      if (!ok) return;
+      try { await api('DELETE', `${base}/membership`); me = null; navigate('/', { replace: true }); } catch (err) { toast(err.message, { error: true }); }
+    }
+  });
+}
+
+async function manageOwners(view) {
+  const r = await ownersDialog(view);
+  if (!r) return;
+  if (r.view) { renderList(r.view); toast(`Invitation sent to ${r.added}`); return manageOwners(r.view); }
+  if (r.remove) {
+    const self = r.remove === view.me.sub;
+    const ok = await confirmDialog({
+      title: self ? 'Leave this list?' : 'Remove this owner?',
+      message: self ? "You won't be able to see or edit it anymore." : '',
+      confirmLabel: self ? 'Leave' : 'Remove', danger: true,
+    });
+    if (!ok) return manageOwners(view);
+    try {
+      const next = await api('DELETE', `/lists/${view.list.id}/owners/${encodeURIComponent(r.remove)}`);
+      if (!next) { me = null; navigate('/', { replace: true }); return; }
+      renderList(next);
+      return manageOwners(next);
+    } catch (err) { toast(err.message, { error: true }); }
+  }
+}
+
+async function loadList(id) {
+  try {
+    renderList(await api('GET', `/lists/${id}`));
+  } catch (err) {
+    $main.innerHTML = `<section class="auth-card"><h1>List not found</h1><p class="sub">${esc(err.message)}</p><a href="/" data-nav class="btn btn-dark">Back to my lists</a></section>`;
+  }
+}
+
+// ---------- routing ----------
+async function loadMe() {
+  me = await api('GET', '/me');
+}
+
+async function render() {
+  const path = location.pathname;
+  const session = await auth.getSession().catch(() => null);
+  renderNav();
+  const join = /^\/join\/([A-Za-z0-9]+)$/.exec(path);
+  if (!session) {
+    if (join) { sessionStorage.setItem('wishfolio.returnTo', path); return renderSignIn({ joining: true }); }
+    if (path === '/signin') return renderSignIn();
+    if (path !== '/') { sessionStorage.setItem('wishfolio.returnTo', path); return renderSignIn(); }
+    return renderWelcome();
+  }
+  if (!me) {
+    $main.innerHTML = '<p class="loading">Loading…</p>';
+    try { await loadMe(); } catch (err) { $main.innerHTML = `<p class="loading">${esc(err.message)}</p>`; return; }
+    renderNav();
+  }
+  if (!me.profile.name) return renderNamePrompt();
+  const back = sessionStorage.getItem('wishfolio.returnTo');
+  if (back) { sessionStorage.removeItem('wishfolio.returnTo'); return navigate(back, { replace: true }); }
+  if (path === '/signin') return navigate('/', { replace: true });
+  if (join) {
+    $main.innerHTML = '<p class="loading">Opening the list…</p>';
+    try {
+      const { listId } = await api('POST', `/join/${join[1]}`);
+      me = null;
+      return navigate(`/list/${listId}`, { replace: true });
+    } catch (err) {
+      $main.innerHTML = `<section class="auth-card"><h1>Link not working</h1><p class="sub">${esc(err.message)}</p><a href="/" data-nav class="btn btn-dark">Go to my lists</a></section>`;
+      return;
+    }
+  }
+  const listMatch = /^\/list\/([a-z0-9]+)$/.exec(path);
+  if (listMatch) {
+    if (listCache?.list.id !== listMatch[1]) { filter = 'all'; $main.innerHTML = '<p class="loading">Loading…</p>'; }
+    return loadList(listMatch[1]);
+  }
+  listCache = null;
+  if (path !== '/') return navigate('/', { replace: true });
+  await loadMe().catch(() => {});
+  renderHome();
+}
+
+auth.onChange((event) => {
+  if (event === 'SIGNED_IN') { me = null; render(); }
+  if (event === 'SIGNED_OUT') { me = null; listCache = null; render(); }
+});
+
+if (!config.apiUrl) {
+  $main.innerHTML = '<p class="loading">This copy of Wishfolio isn\'t set up yet (config.js is missing).</p>';
+} else {
+  render();
+}

@@ -1,0 +1,484 @@
+// HTTP API (API Gateway HTTP API, payload v2). Every route needs a Cognito ID token.
+//
+// Roles on a list:
+//   owner  the people the list is for (and co-owners). They manage the gifts and never see reservations.
+//   buyer  anyone who opened the share link and signed in. They see and make reservations.
+
+import { randomBytes } from 'node:crypto';
+import { HttpError } from './auth.mjs';
+import { ChangedError, emailPk, listPk, sharePk, SoldOutError, userPk } from './repo.mjs';
+import { buyerView, ownerView, PRIORITIES } from './views.mjs';
+import { buildCoOwnerInvite } from './email.mjs';
+
+export const MAX_LISTS = 50;     // lists one person can own
+export const MAX_ITEMS = 300;    // gifts on one list
+export const MAX_OWNERS = 6;     // owners and pending co-owners on one list
+export const MAX_QTY = 99;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ID = /^[a-z0-9]{1,40}$/;
+const CODE = /^[A-Za-z0-9]{6,20}$/;
+const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export const newId = () => randomBytes(8).toString('hex');
+export function newShareCode(len = 10) {
+  const bytes = randomBytes(len);
+  return Array.from(bytes, (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+}
+
+// ---------- validation ----------
+function str(v, field, { max = 200, required = false } = {}) {
+  if (v === undefined || v === null || v === '') {
+    if (required) throw new HttpError(400, `${field} is required`);
+    return undefined;
+  }
+  if (typeof v !== 'string' && typeof v !== 'number') throw new HttpError(400, `${field} must be text`);
+  const t = String(v).trim();
+  if (t.length > max) throw new HttpError(400, `${field} is too long (max ${max} characters)`);
+  if (required && !t) throw new HttpError(400, `${field} is required`);
+  return t || undefined;
+}
+
+function int(v, field, { min = 1, max = MAX_QTY, fallback } = {}) {
+  if (v === undefined || v === null || v === '') return fallback;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw new HttpError(400, `${field} must be a whole number from ${min} to ${max}`);
+  return n;
+}
+
+function price(v) {
+  if (v === undefined || v === null || v === '') return undefined;
+  const n = Number(String(v).replace(/[$,\s]/g, ''));
+  if (!Number.isFinite(n) || n < 0 || n > 1_000_000) throw new HttpError(400, 'Price must be an amount like 49.99');
+  return Math.round(n * 100) / 100;
+}
+
+function url(v, field) {
+  const t = str(v, field, { max: 2000 });
+  if (!t) return undefined;
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { throw new HttpError(400, `${field} is not a valid web address`); }
+  if (!/^https?:$/.test(u.protocol)) throw new HttpError(400, `${field} must be a web address`);
+  return u.href;
+}
+
+function date(v, field) {
+  if (v === undefined || v === null || v === '') return undefined;
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(`${v}T00:00:00Z`))) {
+    throw new HttpError(400, `${field} must be a date (YYYY-MM-DD)`);
+  }
+  return v;
+}
+
+function email(v, field) {
+  const e = str(v, field, { max: 254, required: true }).toLowerCase();
+  if (!EMAIL.test(e)) throw new HttpError(400, `"${e}" is not a valid email address`);
+  return e;
+}
+
+function idParam(v) {
+  if (!ID.test(v ?? '')) throw new HttpError(404, 'Not found');
+  return v;
+}
+
+const displayName = (profile, user) => profile?.name || user.email.split('@')[0];
+
+// ---------- routing ----------
+function route(method, path) {
+  const p = path.replace(/\/+$/, '').split('/').filter(Boolean);
+  const m = (pattern) => {
+    const parts = pattern.split('/').filter(Boolean);
+    if (parts.length !== p.length) return null;
+    const params = {};
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].startsWith(':')) params[parts[i].slice(1)] = decodeURIComponent(p[i]);
+      else if (parts[i] !== p[i]) return null;
+    }
+    return params;
+  };
+  const table = [
+    ['GET', '/me', 'getMe'], ['PUT', '/me', 'putMe'],
+    ['POST', '/lists', 'createList'],
+    ['GET', '/lists/:id', 'getList'], ['PUT', '/lists/:id', 'updateList'], ['DELETE', '/lists/:id', 'deleteList'],
+    ['POST', '/lists/:id/items', 'addItem'],
+    ['PUT', '/lists/:id/items/:itemId', 'updateItem'], ['DELETE', '/lists/:id/items/:itemId', 'removeItem'],
+    ['PUT', '/lists/:id/items/:itemId/reservation', 'reserve'], ['DELETE', '/lists/:id/items/:itemId/reservation', 'release'],
+    ['POST', '/lists/:id/owners', 'addOwner'], ['DELETE', '/lists/:id/owners/:who', 'removeOwner'],
+    ['POST', '/lists/:id/share-code', 'newCode'],
+    ['DELETE', '/lists/:id/membership', 'leave'],
+    ['POST', '/join/:code', 'join'],
+  ];
+  for (const [verb, pattern, name] of table) {
+    if (verb !== method) continue;
+    const params = m(pattern);
+    if (params) return { name, params };
+  }
+  return null;
+}
+
+/**
+ * @param {object} deps
+ * @param {object} deps.repo        see repo.mjs
+ * @param {Function} deps.verify    (authorization header) => { sub, email }
+ * @param {object} [deps.mailer]    { send({ to, subject, html, text }) }
+ * @param {string} [deps.appUrl]
+ * @param {Function} [deps.now]
+ */
+export function createApi({ repo, verify, mailer, appUrl = '', now = () => new Date() }) {
+  const iso = () => now().toISOString();
+
+  async function profileOf(user) {
+    return repo.get(userPk(user.sub), 'PROFILE');
+  }
+
+  async function loadMeta(listId) {
+    const meta = await repo.get(listPk(listId), 'META');
+    if (!meta) throw new HttpError(404, 'This list no longer exists');
+    return meta;
+  }
+
+  // Turns a co-owner invitation for this person into ownership.
+  async function claimInvite(user, meta) {
+    const inv = await repo.get(emailPk(user.email), `OWNINV#${meta.id}`);
+    if (!inv) return null;
+    const profile = await profileOf(user);
+    const owner = { sub: user.sub, email: user.email, name: profile?.name ?? null };
+    meta.owners = [...(meta.owners ?? []).filter((o) => o.sub !== user.sub), owner];
+    meta.pendingOwners = (meta.pendingOwners ?? []).filter((e) => e !== user.email);
+    await repo.put(meta);
+    await repo.batchPut([
+      { PK: listPk(meta.id), SK: `MEMBER#${user.sub}`, role: 'owner', email: user.email, at: iso() },
+      { PK: userPk(user.sub), SK: `LIST#${meta.id}`, listId: meta.id, role: 'owner', at: iso() },
+    ]);
+    await repo.del(emailPk(user.email), `OWNINV#${meta.id}`);
+    return 'owner';
+  }
+
+  /** The caller's role on the list, or 404 if they aren't on it. */
+  async function roleOn(user, meta) {
+    if ((meta.owners ?? []).some((o) => o.sub === user.sub)) return 'owner';
+    const member = await repo.get(listPk(meta.id), `MEMBER#${user.sub}`);
+    if (member?.role === 'buyer') {
+      // An invitation to co-own beats being a buyer.
+      return (await claimInvite(user, meta)) ?? 'buyer';
+    }
+    if (await claimInvite(user, meta)) return 'owner';
+    throw new HttpError(404, "This list isn't shared with you");
+  }
+
+  async function requireOwner(user, listId) {
+    const meta = await loadMeta(listId);
+    if (await roleOn(user, meta) !== 'owner') throw new HttpError(403, 'Only the list owners can do that');
+    return meta;
+  }
+
+  async function view(user, meta, role) {
+    if (role === 'owner') {
+      const items = await repo.query(listPk(meta.id), 'ITEM#');
+      return ownerView({ meta, items, me: user });
+    }
+    const all = await repo.query(listPk(meta.id));
+    return buyerView({
+      meta,
+      items: all.filter((r) => r.SK.startsWith('ITEM#')),
+      reservations: all.filter((r) => r.SK.startsWith('RES#')),
+      me: user,
+    });
+  }
+
+  function itemFields(body, existing = {}) {
+    const priority = body.priority ?? existing.priority ?? 'normal';
+    if (!PRIORITIES.includes(priority)) throw new HttpError(400, 'Priority must be high, normal or low');
+    return {
+      name: str(body.name, 'Gift name', { max: 200, required: true }),
+      url: url(body.url, 'Link'),
+      price: price(body.price),
+      qty: int(body.qty, 'Quantity', { fallback: 1 }),
+      priority,
+      notes: str(body.notes, 'Notes', { max: 1000 }),
+      imageUrl: url(body.imageUrl, 'Picture link'),
+    };
+  }
+
+  function listFields(body) {
+    return {
+      title: str(body.title, 'List name', { max: 120, required: true }),
+      occasion: str(body.occasion, 'Occasion', { max: 60 }),
+      eventDate: date(body.eventDate, 'Date'),
+      notes: str(body.notes, 'Notes', { max: 1000 }),
+    };
+  }
+
+  const handlers = {
+    async getMe(user) {
+      const profile = await profileOf(user);
+      // Co-owner invitations waiting for this email address become lists right away.
+      const invites = await repo.query(emailPk(user.email), 'OWNINV#');
+      for (const inv of invites) {
+        const meta = await repo.get(listPk(inv.listId), 'META');
+        if (meta) await claimInvite(user, meta);
+        else await repo.del(inv.PK, inv.SK);
+      }
+      const links = await repo.query(userPk(user.sub), 'LIST#');
+      const metas = links.length ? await repo.batchGet(links.map((l) => ({ PK: listPk(l.listId), SK: 'META' }))) : [];
+      const byId = new Map(metas.map((m) => [m.id, m]));
+      const lists = links.filter((l) => byId.has(l.listId)).map((l) => {
+        const m = byId.get(l.listId);
+        return {
+          id: m.id, title: m.title, occasion: m.occasion ?? null, eventDate: m.eventDate ?? null,
+          role: l.role, ownerNames: (m.owners ?? []).map((o) => o.name || o.email.split('@')[0]),
+        };
+      });
+      return { profile: { sub: user.sub, email: user.email, name: profile?.name ?? null }, lists };
+    },
+
+    async putMe(user, body) {
+      const name = str(body.name, 'Name', { max: 80, required: true });
+      const cur = await profileOf(user);
+      await repo.put({ ...(cur ?? {}), PK: userPk(user.sub), SK: 'PROFILE', email: user.email, name, updatedAt: iso() });
+      // Keep the name on the lists this person owns up to date.
+      const links = await repo.query(userPk(user.sub), 'LIST#');
+      for (const l of links.filter((x) => x.role === 'owner')) {
+        const meta = await repo.get(listPk(l.listId), 'META');
+        if (!meta) continue;
+        meta.owners = (meta.owners ?? []).map((o) => (o.sub === user.sub ? { ...o, name } : o));
+        await repo.put(meta);
+      }
+      return { profile: { sub: user.sub, email: user.email, name } };
+    },
+
+    async createList(user, body) {
+      const owned = (await repo.query(userPk(user.sub), 'LIST#')).filter((l) => l.role === 'owner');
+      if (owned.length >= MAX_LISTS) throw new HttpError(400, `You can have up to ${MAX_LISTS} lists`);
+      const profile = await profileOf(user);
+      const id = newId();
+      const code = newShareCode();
+      const meta = {
+        PK: listPk(id), SK: 'META', id, ...listFields(body),
+        owners: [{ sub: user.sub, email: user.email, name: profile?.name ?? null }],
+        pendingOwners: [], shareCode: code, createdAt: iso(), updatedAt: iso(),
+      };
+      await repo.batchPut([
+        meta,
+        { PK: listPk(id), SK: `MEMBER#${user.sub}`, role: 'owner', email: user.email, at: iso() },
+        { PK: userPk(user.sub), SK: `LIST#${id}`, listId: id, role: 'owner', at: iso() },
+        { PK: sharePk(code), SK: 'SHARE', listId: id, at: iso() },
+      ]);
+      return { status: 201, body: await view(user, meta, 'owner') };
+    },
+
+    async getList(user, _body, { id }) {
+      const meta = await loadMeta(idParam(id));
+      return view(user, meta, await roleOn(user, meta));
+    },
+
+    async updateList(user, body, { id }) {
+      const meta = await requireOwner(user, idParam(id));
+      Object.assign(meta, listFields(body), { updatedAt: iso() });
+      await repo.put(meta);
+      return view(user, meta, 'owner');
+    },
+
+    async deleteList(user, _body, { id }) {
+      const meta = await requireOwner(user, idParam(id));
+      const all = await repo.query(listPk(meta.id));
+      const keys = all.map(({ PK, SK }) => ({ PK, SK }));
+      for (const m of all.filter((r) => r.SK.startsWith('MEMBER#'))) keys.push({ PK: userPk(m.SK.slice(7)), SK: `LIST#${meta.id}` });
+      for (const e of meta.pendingOwners ?? []) keys.push({ PK: emailPk(e), SK: `OWNINV#${meta.id}` });
+      if (meta.shareCode) keys.push({ PK: sharePk(meta.shareCode), SK: 'SHARE' });
+      await repo.batchDel(keys);
+      return { status: 204 };
+    },
+
+    async addItem(user, body, { id }) {
+      const meta = await requireOwner(user, idParam(id));
+      const existing = await repo.query(listPk(meta.id), 'ITEM#');
+      if (existing.filter((i) => !i.removed).length >= MAX_ITEMS) throw new HttpError(400, `A list can have up to ${MAX_ITEMS} gifts`);
+      const itemId = newId();
+      await repo.put({ PK: listPk(meta.id), SK: `ITEM#${itemId}`, id: itemId, ...itemFields(body), createdAt: iso(), updatedAt: iso() });
+      return { status: 201, body: await view(user, meta, 'owner') };
+    },
+
+    async updateItem(user, body, { id, itemId }) {
+      const meta = await requireOwner(user, idParam(id));
+      const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
+      if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
+      await repo.put({ ...item, ...itemFields(body, item), updatedAt: iso() });
+      return view(user, meta, 'owner');
+    },
+
+    async removeItem(user, _body, { id, itemId }) {
+      const meta = await requireOwner(user, idParam(id));
+      const pk = listPk(meta.id);
+      const item = await repo.get(pk, `ITEM#${idParam(itemId)}`);
+      if (!item || item.removed) return view(user, meta, 'owner');
+      // If someone reserved it, keep it (marked removed) so they can see it was taken off the list.
+      // The owner can't tell the difference: either way it's gone from their view.
+      const reserved = await repo.query(pk, `RES#${item.id}#`);
+      if (reserved.length) await repo.put({ ...item, removed: true, removedAt: iso() });
+      else await repo.batchDel([{ PK: pk, SK: item.SK }, { PK: pk, SK: `COUNT#${item.id}` }]);
+      return view(user, meta, 'owner');
+    },
+
+    async reserve(user, body, { id, itemId }) {
+      const meta = await loadMeta(idParam(id));
+      if (await roleOn(user, meta) !== 'buyer') throw new HttpError(403, "You can't reserve gifts on your own list");
+      const pk = listPk(meta.id);
+      const item = await repo.get(pk, `ITEM#${idParam(itemId)}`);
+      if (!item) throw new HttpError(404, 'That gift is no longer on the list');
+      const mine = await repo.get(pk, `RES#${item.id}#${user.sub}`);
+      const wanted = item.qty ?? 1;
+      const qty = int(body.qty, 'Quantity', { fallback: mine?.qty ?? 1 });
+      const status = body.status ?? mine?.status ?? 'reserved';
+      if (!['reserved', 'purchased'].includes(status)) throw new HttpError(400, 'Status must be reserved or purchased');
+      if (item.removed && (!mine || qty > mine.qty)) throw new HttpError(409, 'The owners took this gift off the list');
+      const profile = await profileOf(user);
+      try {
+        await repo.saveReservation({
+          listId: meta.id, itemId: item.id, wanted, previousQty: mine?.qty ?? 0,
+          reservation: {
+            PK: pk, SK: `RES#${item.id}#${user.sub}`, itemId: item.id, sub: user.sub,
+            buyerName: displayName(profile, user), qty, status,
+            reservedAt: mine?.reservedAt ?? iso(), updatedAt: iso(),
+            ...(status === 'purchased' ? { purchasedAt: mine?.purchasedAt ?? iso() } : {}),
+          },
+        });
+      } catch (e) {
+        if (e instanceof SoldOutError) throw new HttpError(409, 'Not enough of this gift is left for that. The list has been refreshed.', 'sold_out');
+        if (e instanceof ChangedError) throw new HttpError(409, 'Your reservation just changed. The list has been refreshed.', 'changed');
+        throw e;
+      }
+      return view(user, meta, 'buyer');
+    },
+
+    async release(user, _body, { id, itemId }) {
+      const meta = await loadMeta(idParam(id));
+      if (await roleOn(user, meta) !== 'buyer') throw new HttpError(403, 'Only buyers have reservations');
+      const pk = listPk(meta.id);
+      const mine = await repo.get(pk, `RES#${idParam(itemId)}#${user.sub}`);
+      if (mine) {
+        try {
+          await repo.dropReservation({ listId: meta.id, itemId, sub: user.sub, qty: mine.qty });
+        } catch (e) {
+          if (e instanceof ChangedError) throw new HttpError(409, 'Your reservation just changed. The list has been refreshed.', 'changed');
+          throw e;
+        }
+        // A removed gift disappears for good once nobody holds it.
+        const item = await repo.get(pk, `ITEM#${itemId}`);
+        if (item?.removed && !(await repo.query(pk, `RES#${itemId}#`)).length) {
+          await repo.batchDel([{ PK: pk, SK: item.SK }, { PK: pk, SK: `COUNT#${itemId}` }]);
+        }
+      }
+      return view(user, meta, 'buyer');
+    },
+
+    async addOwner(user, body, { id }) {
+      const meta = await requireOwner(user, idParam(id));
+      const to = email(body.email, 'Email');
+      if ((meta.owners ?? []).some((o) => o.email === to)) throw new HttpError(409, 'That person is already an owner');
+      if ((meta.pendingOwners ?? []).includes(to)) return view(user, meta, 'owner');
+      if ((meta.owners?.length ?? 0) + (meta.pendingOwners?.length ?? 0) >= MAX_OWNERS) {
+        throw new HttpError(400, `A list can have up to ${MAX_OWNERS} owners`);
+      }
+      meta.pendingOwners = [...(meta.pendingOwners ?? []), to];
+      await repo.put({ PK: emailPk(to), SK: `OWNINV#${meta.id}`, listId: meta.id, invitedBy: user.email, at: iso() });
+      await repo.put(meta);
+      if (mailer) {
+        const profile = await profileOf(user);
+        const m = buildCoOwnerInvite({ fromName: displayName(profile, user), title: meta.title, appUrl });
+        await mailer.send({ to, subject: m.subject, html: m.html, text: m.text })
+          .catch((e) => console.error('Co-owner email failed', e));
+      }
+      return view(user, meta, 'owner');
+    },
+
+    async removeOwner(user, _body, { id, who }) {
+      const meta = await requireOwner(user, idParam(id));
+      if (EMAIL.test(who)) { // a pending invitation
+        const e = who.toLowerCase();
+        meta.pendingOwners = (meta.pendingOwners ?? []).filter((x) => x !== e);
+        await repo.del(emailPk(e), `OWNINV#${meta.id}`);
+        await repo.put(meta);
+        return view(user, meta, 'owner');
+      }
+      if (!(meta.owners ?? []).some((o) => o.sub === who)) throw new HttpError(404, 'Not an owner of this list');
+      if (meta.owners.length === 1) throw new HttpError(400, 'A list needs at least one owner. Delete the list instead.');
+      meta.owners = meta.owners.filter((o) => o.sub !== who);
+      await repo.put(meta);
+      await repo.batchDel([{ PK: listPk(meta.id), SK: `MEMBER#${who}` }, { PK: userPk(who), SK: `LIST#${meta.id}` }]);
+      if (who === user.sub) return { status: 204 };
+      return view(user, meta, 'owner');
+    },
+
+    async newCode(user, _body, { id }) {
+      const meta = await requireOwner(user, idParam(id));
+      const code = newShareCode();
+      const old = meta.shareCode;
+      meta.shareCode = code;
+      await repo.put({ PK: sharePk(code), SK: 'SHARE', listId: meta.id, at: iso() });
+      await repo.put(meta);
+      if (old) await repo.del(sharePk(old), 'SHARE');
+      return view(user, meta, 'owner');
+    },
+
+    async leave(user, _body, { id }) {
+      const meta = await loadMeta(idParam(id));
+      const role = await roleOn(user, meta);
+      if (role === 'owner') return handlers.removeOwner(user, {}, { id, who: user.sub });
+      const pk = listPk(meta.id);
+      // Gifts already bought stay counted; reservations not yet bought go back on the list.
+      const mine = (await repo.query(pk, 'RES#')).filter((r) => r.sub === user.sub && r.status !== 'purchased');
+      for (const r of mine) await repo.dropReservation({ listId: meta.id, itemId: r.itemId, sub: user.sub, qty: r.qty });
+      await repo.batchDel([{ PK: pk, SK: `MEMBER#${user.sub}` }, { PK: userPk(user.sub), SK: `LIST#${meta.id}` }]);
+      return { status: 204 };
+    },
+
+    async join(user, _body, { code }) {
+      if (!CODE.test(code ?? '')) throw new HttpError(404, 'This share link is not valid');
+      const share = await repo.get(sharePk(code), 'SHARE');
+      if (!share) throw new HttpError(404, 'This share link is no longer valid. Ask for a new one.');
+      const meta = await loadMeta(share.listId);
+      let role;
+      try { role = await roleOn(user, meta); } catch (e) { if (e.status !== 404) throw e; }
+      if (!role) {
+        role = 'buyer';
+        await repo.batchPut([
+          { PK: listPk(meta.id), SK: `MEMBER#${user.sub}`, role, email: user.email, at: iso() },
+          { PK: userPk(user.sub), SK: `LIST#${meta.id}`, listId: meta.id, role, at: iso() },
+        ]);
+      }
+      return { listId: meta.id, role };
+    },
+  };
+
+  return async function handler(event) {
+    const method = event.requestContext?.http?.method ?? event.httpMethod;
+    const path = event.rawPath ?? event.path ?? '/';
+    try {
+      const r = route(method, path);
+      if (!r) throw new HttpError(404, 'Not found');
+      const user = await verify(event.headers?.authorization ?? event.headers?.Authorization);
+      let body = {};
+      if (event.body) {
+        try { body = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body); } catch { throw new HttpError(400, 'Invalid JSON'); }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Invalid JSON');
+      }
+      const out = await handlers[r.name](user, body, r.params);
+      if (out && typeof out.status === 'number') {
+        return respond(out.status, out.body);
+      }
+      return respond(200, out);
+    } catch (e) {
+      if (e instanceof HttpError) return respond(e.status, { error: e.message, ...(e.code ? { code: e.code } : {}) });
+      console.error(e);
+      return respond(500, { error: 'Something went wrong. Please try again.' });
+    }
+  };
+}
+
+function respond(status, body) {
+  return {
+    statusCode: status,
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+    body: body === undefined ? '' : JSON.stringify(body),
+  };
+}

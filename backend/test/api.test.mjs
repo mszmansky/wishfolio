@@ -1,0 +1,203 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { setup } from './helpers.mjs';
+
+// A list owned by Sarah, shared with Alex and Jenna.
+async function wedding() {
+  const ctx = setup();
+  const sarah = ctx.as('sarah');
+  const alex = ctx.as('alex');
+  const jenna = ctx.as('jenna');
+  await sarah('PUT', '/me', { name: 'Sarah' });
+  await alex('PUT', '/me', { name: 'Alex M.' });
+  await jenna('PUT', '/me', { name: 'Jenna K.' });
+  const created = await sarah('POST', '/lists', { title: 'Sarah & Tom', occasion: 'Wedding', eventDate: '2027-06-14' });
+  assert.equal(created.status, 201);
+  const listId = created.body.list.id;
+  const code = created.body.list.shareCode;
+  let r = await sarah('POST', `/lists/${listId}/items`, { name: 'Stand mixer', price: '$449.00', qty: 1, priority: 'high' });
+  const mixer = r.body.items[0].id;
+  r = await sarah('POST', `/lists/${listId}/items`, { name: 'Place settings', price: 32, qty: 8 });
+  const plates = r.body.items.find((i) => i.name === 'Place settings').id;
+  assert.equal((await alex('POST', `/join/${code}`)).body.role, 'buyer');
+  assert.equal((await jenna('POST', `/join/${code}`)).body.role, 'buyer');
+  return { ...ctx, sarah, alex, jenna, listId, code, mixer, plates };
+}
+
+test('owners never receive anything about reservations', async () => {
+  const w = await wedding();
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, { qty: 1 });
+  await w.jenna('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 3, status: 'purchased' });
+
+  const owner = await w.sarah('GET', `/lists/${w.listId}`);
+  assert.equal(owner.status, 200);
+  assert.equal(owner.body.role, 'owner');
+  for (const word of ['Alex', 'Jenna', 'reserved', 'purchased', 'taken', 'others', 'mine', 'left']) {
+    assert.ok(!owner.raw.includes(word), `owner response mentions "${word}"`);
+  }
+  assert.deepEqual(Object.keys(owner.body.items[0]).sort(),
+    ['createdAt', 'id', 'imageUrl', 'name', 'notes', 'price', 'priority', 'qty', 'url']);
+});
+
+test('buyers see each other\'s reservations and what is left', async () => {
+  const w = await wedding();
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {});
+  await w.jenna('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 3 });
+  const v = (await w.jenna('GET', `/lists/${w.listId}`)).body;
+  assert.equal(v.role, 'buyer');
+  const mixer = v.items.find((i) => i.id === w.mixer);
+  assert.equal(mixer.status, 'reserved');
+  assert.deepEqual(mixer.others, [{ name: 'Alex M.', qty: 1, status: 'reserved' }]);
+  assert.equal(mixer.mine, null);
+  const plates = v.items.find((i) => i.id === w.plates);
+  assert.equal(plates.left, 5);
+  assert.deepEqual(plates.mine, { qty: 3, status: 'reserved' });
+  assert.equal(plates.status, 'available');
+  assert.ok(!JSON.stringify(v.list).includes('@'), 'buyers do not see owner emails');
+});
+
+test('a gift cannot be reserved past the quantity wanted', async () => {
+  const w = await wedding();
+  assert.equal((await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {})).status, 200);
+  const r = await w.jenna('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {});
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'sold_out');
+  assert.equal((await w.jenna('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 8 })).status, 200);
+  assert.equal((await w.alex('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 1 })).status, 409);
+  // Jenna lowers hers; Alex can then take some.
+  await w.jenna('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 6 });
+  assert.equal((await w.alex('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 2 })).status, 200);
+  const v = (await w.alex('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.plates);
+  assert.equal(v.left, 0);
+});
+
+test('releasing gives the quantity back; marking bought keeps it', async () => {
+  const w = await wedding();
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {});
+  await w.alex('DELETE', `/lists/${w.listId}/items/${w.mixer}/reservation`);
+  assert.equal((await w.jenna('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {})).status, 200);
+  await w.jenna('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, { status: 'purchased' });
+  const item = (await w.alex('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.mixer);
+  assert.equal(item.status, 'purchased');
+});
+
+test('owners cannot reserve, and buyers cannot edit the list', async () => {
+  const w = await wedding();
+  assert.equal((await w.sarah('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {})).status, 403);
+  assert.equal((await w.alex('POST', `/lists/${w.listId}/items`, { name: 'Sneaky' })).status, 403);
+  assert.equal((await w.alex('PUT', `/lists/${w.listId}`, { title: 'Mine now' })).status, 403);
+  assert.equal((await w.alex('DELETE', `/lists/${w.listId}`)).status, 403);
+  assert.equal((await w.alex('POST', `/lists/${w.listId}/share-code`)).status, 403);
+});
+
+test('people not on the list get nothing', async () => {
+  const w = await wedding();
+  const stranger = w.as('stranger');
+  assert.equal((await stranger('GET', `/lists/${w.listId}`)).status, 404);
+  assert.equal((await stranger('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {})).status, 404);
+  assert.equal((await stranger('POST', '/join/notarealcode')).status, 404);
+});
+
+test('a new share code stops the old link from working', async () => {
+  const w = await wedding();
+  const fresh = (await w.sarah('POST', `/lists/${w.listId}/share-code`)).body.list.shareCode;
+  assert.notEqual(fresh, w.code);
+  assert.equal((await w.as('late')('POST', `/join/${w.code}`)).status, 404);
+  assert.equal((await w.as('late')('POST', `/join/${fresh}`)).status, 200);
+  // People who already joined keep their access.
+  assert.equal((await w.alex('GET', `/lists/${w.listId}`)).status, 200);
+});
+
+test('a removed gift stays visible only to the buyer who reserved it', async () => {
+  const w = await wedding();
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {});
+  const owner = await w.sarah('DELETE', `/lists/${w.listId}/items/${w.mixer}`);
+  assert.ok(!owner.body.items.some((i) => i.id === w.mixer));
+  const alexView = (await w.alex('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.mixer);
+  assert.equal(alexView.removed, true);
+  assert.ok(!(await w.jenna('GET', `/lists/${w.listId}`)).body.items.some((i) => i.id === w.mixer));
+  // Once Alex lets it go, it's gone for good.
+  await w.alex('DELETE', `/lists/${w.listId}/items/${w.mixer}/reservation`);
+  assert.ok(!(await w.alex('GET', `/lists/${w.listId}`)).body.items.some((i) => i.id === w.mixer));
+  assert.equal(await w.repo.get(`LIST#${w.listId}`, `ITEM#${w.mixer}`), null);
+});
+
+test('a co-owner invited by email becomes an owner and sees no reservations', async () => {
+  const w = await wedding();
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {});
+  const r = await w.sarah('POST', `/lists/${w.listId}/owners`, { email: 'Tom@Example.com' });
+  assert.deepEqual(r.body.list.pendingOwners, ['tom@example.com']);
+  assert.equal(w.mailer.sent.length, 1);
+  assert.equal(w.mailer.sent[0].to, 'tom@example.com');
+  const tom = w.as('tom', 'tom@example.com');
+  const me = (await tom('GET', '/me')).body;
+  assert.deepEqual(me.lists.map((l) => [l.id, l.role]), [[w.listId, 'owner']]);
+  const view = await tom('GET', `/lists/${w.listId}`);
+  assert.equal(view.body.role, 'owner');
+  assert.ok(!view.raw.includes('Alex'));
+  assert.deepEqual(view.body.list.pendingOwners, []);
+  assert.equal(view.body.list.owners.length, 2);
+});
+
+test('a buyer who opens the share link of their own list gets the owner view', async () => {
+  const w = await wedding();
+  assert.equal((await w.sarah('POST', `/join/${w.code}`)).body.role, 'owner');
+});
+
+test('leaving a list releases unbought reservations', async () => {
+  const w = await wedding();
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {});
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 2, status: 'purchased' });
+  assert.equal((await w.alex('DELETE', `/lists/${w.listId}/membership`)).status, 204);
+  assert.equal((await w.alex('GET', `/lists/${w.listId}`)).status, 404);
+  const items = (await w.jenna('GET', `/lists/${w.listId}`)).body.items;
+  assert.equal(items.find((i) => i.id === w.mixer).status, 'available');
+  assert.equal(items.find((i) => i.id === w.plates).left, 6);
+});
+
+test('the last owner cannot leave; deleting a list removes it for everyone', async () => {
+  const w = await wedding();
+  assert.equal((await w.sarah('DELETE', `/lists/${w.listId}/membership`)).status, 400);
+  assert.equal((await w.sarah('DELETE', `/lists/${w.listId}`)).status, 204);
+  assert.equal((await w.alex('GET', '/me')).body.lists.length, 0);
+  assert.equal((await w.alex('GET', `/lists/${w.listId}`)).status, 404);
+  assert.equal(w.repo.rows.size, 3, 'only the three profiles are left');
+});
+
+test('home lists both kinds of lists', async () => {
+  const w = await wedding();
+  await w.alex('POST', '/lists', { title: "Alex's birthday" });
+  const lists = (await w.alex('GET', '/me')).body.lists;
+  assert.deepEqual(lists.map((l) => l.role).sort(), ['buyer', 'owner']);
+  assert.deepEqual(lists.find((l) => l.role === 'buyer').ownerNames, ['Sarah']);
+});
+
+test('input is checked', async () => {
+  const w = await wedding();
+  assert.equal((await w.sarah('POST', '/lists', {})).status, 400);
+  assert.equal((await w.sarah('POST', `/lists/${w.listId}/items`, { name: 'x', qty: 0 })).status, 400);
+  assert.equal((await w.sarah('POST', `/lists/${w.listId}/items`, { name: 'x', url: 'javascript:alert(1)' })).status, 400);
+  assert.equal((await w.sarah('POST', `/lists/${w.listId}/items`, { name: 'x', price: 'lots' })).status, 400);
+  const ok = await w.sarah('POST', `/lists/${w.listId}/items`, { name: 'Book', url: 'example.com/book', price: '1,299.5' });
+  const book = ok.body.items.find((i) => i.name === 'Book');
+  assert.equal(book.url, 'https://example.com/book');
+  assert.equal(book.price, 1299.5);
+  assert.equal((await w.handler({ requestContext: { http: { method: 'GET' } }, rawPath: '/me', headers: {} })).statusCode, 401);
+});
+
+test('asking for more than the quantity wanted is refused', async () => {
+  const w = await wedding();
+  const r = await w.alex('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 9 });
+  assert.equal(r.status, 409);
+  assert.equal((await w.jenna('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.plates).left, 8);
+});
+
+test('two taps at once do not double-count a reservation', async () => {
+  const w = await wedding();
+  const results = await Promise.all([
+    w.alex('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 1 }),
+    w.alex('PUT', `/lists/${w.listId}/items/${w.plates}/reservation`, { qty: 1 }),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await w.jenna('GET', `/lists/${w.listId}`)).body.items.find((i) => i.id === w.plates).left, 7);
+});

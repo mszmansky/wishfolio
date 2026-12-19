@@ -1,0 +1,83 @@
+# Wishfolio
+
+Gift lists you can share, where the people a list is for never see what's been reserved.
+
+- **Lists and gifts.** Make a list (a birthday, a wedding, Christmas), add gifts with a link, price, how many you'd like, a priority, a picture link and notes.
+- **Sharing.** Each list has a share link (`https://wishfolio.org/join/<code>`). Anyone who opens it and signs in finds the list under **Shopping for**. A new link can be made at any time; the old one stops working.
+- **Reservations.** Buyers reserve gifts (or some of a gift wanted in quantity), mark them bought, or release them. Every buyer sees who reserved what, so nobody buys the same thing twice.
+- **The surprise rule.** A list's owners never receive reservation data. The API builds the owner's view field by field from the list and its gifts only (`ownerView` in `backend/src/lib/views.mjs`), so nothing about reservations reaches an owner's browser, not even in developer tools. Unit tests check every owner response for it.
+- **Co-owners.** An owner can add co-owners by email (for a couple's registry). They get an email and the list appears when they next sign in. Co-owners can't see reservations either.
+- **Passwordless sign-in.** Enter your email, get a 6-digit code, done. New addresses get an account automatically. A device then stays signed in for 90 days (`StaySignedInDays` in `template.yaml`).
+- **Help.** `frontend/help.html` explains every screen, so the screens stay free of instructions.
+
+Coming later: emailing the share link from the app.
+
+## Architecture
+
+Serverless on AWS, defined in one AWS SAM template (`template.yaml`) and deployed by `scripts/deploy.sh`, which runs the tests first. The same stack as Occasions Address Book and the Vehicle Maintenance Tracker.
+
+```mermaid
+flowchart LR
+    browser(["Browser<br/>single-page app"])
+    cf["CloudFront<br/>wishfolio.org"]
+    web[("S3<br/>frontend/")]
+    cognito["Cognito user pool<br/>Essentials, email codes"]
+    msg["Lambda<br/>code email in app style"]
+    api["API Gateway HTTP API<br/>+ Lambda"]
+    ddb[("DynamoDB<br/>single table")]
+    ses["SES<br/>wishfolio.org"]
+
+    browser --> cf --> web
+    browser -- "sign-in (USER_AUTH, EMAIL_OTP)" --> cognito
+    cognito --> msg
+    cognito -- "codes" --> ses
+    browser -- "ID token" --> api --> ddb
+    api -- "co-owner emails" --> ses
+```
+
+- **Frontend:** plain HTML, CSS and JavaScript modules in `frontend/` (no build step). `auth.js` talks to Cognito's JSON API directly; `app.js` is the app. Dialogs are the app's own, never the browser's.
+- **Sign-in:** Cognito on the **Essentials** feature plan, which passwordless email codes need. `SignUp` with no password for new addresses (the `ConfirmSignUp` session signs them straight in); `InitiateAuth` with `USER_AUTH` and `EMAIL_OTP` for everyone else. Refresh tokens last 90 days. Cognito sends through SES with the app's own email design (`CognitoMessageFunction`).
+- **API:** one Lambda (`backend/src/handlers/api.mjs`) behind an HTTP API; every route needs a Cognito ID token.
+- **Data:** one DynamoDB table; the key layout is described at the top of `backend/src/lib/repo.mjs`. Reservations are written in a transaction with a per-gift count, so two people can't reserve more than the quantity wanted.
+
+## API
+
+| Route | Who | |
+|---|---|---|
+| `GET /me`, `PUT /me` | anyone signed in | profile (name) and your lists |
+| `POST /lists` | anyone | new list |
+| `GET /lists/:id` | owners, buyers | owner view or buyer view |
+| `PUT /lists/:id`, `DELETE /lists/:id` | owners | |
+| `POST /lists/:id/items`, `PUT`/`DELETE /lists/:id/items/:itemId` | owners | gifts |
+| `PUT`/`DELETE /lists/:id/items/:itemId/reservation` | buyers | reserve (`qty`, `status`: reserved or purchased), release |
+| `POST /lists/:id/owners`, `DELETE /lists/:id/owners/:subOrEmail` | owners | co-owners |
+| `POST /lists/:id/share-code` | owners | new share link |
+| `DELETE /lists/:id/membership` | owners, buyers | leave a list |
+| `POST /join/:code` | anyone | open a share link |
+
+## Deploying
+
+Needs the AWS CLI, AWS SAM CLI and Node.js 22.
+
+```bash
+./scripts/deploy.sh --profile default
+```
+
+The first deploy also needs the domain and sender:
+
+```bash
+APP_DOMAIN=wishfolio.org APP_ALT_DOMAIN=www.wishfolio.org APP_CERT_ARN=arn:aws:acm:us-east-1:... \
+  ./scripts/deploy.sh --profile default
+```
+
+Later deploys remember them. The script uploads only website files that changed (compared by MD5 with what's in the bucket) and clears only those paths from CloudFront.
+
+## Tests
+
+```bash
+cd backend && npm test
+```
+
+## License
+
+Copyright © 2026 Mike Szmansky. All rights reserved.
