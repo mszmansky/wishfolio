@@ -349,3 +349,22 @@ test('profile details show on every list the person owns, for everyone on it', a
   assert.equal((await w.sarah('PUT', '/me', { name: 'Sarah', details: [{ label: '', value: 'XL' }] })).status, 400);
   assert.equal((await w.sarah('PUT', '/me', { name: 'Sarah', details: 'nope' })).status, 400);
 });
+
+test('list photo framing is saved, kept in range, and reset by a new photo', async () => {
+  const { createFakeFiles } = await import('./helpers.mjs');
+  const files = createFakeFiles();
+  const ctx = setup({ files });
+  const sarah = ctx.as('sarah');
+  const listId = (await sarah('POST', '/lists', { title: 'Wedding', photoFrame: { mode: 'fill', x: 30, y: 20, zoom: 1.5 } })).body.list.id;
+  let list = (await sarah('GET', `/lists/${listId}`)).body.list;
+  assert.deepEqual(list.photoFrame, { mode: 'fill', x: 30, y: 20, zoom: 1.5 });
+  list = (await sarah('PUT', `/lists/${listId}`, { title: 'Wedding', photoFrame: { mode: 'fill', x: 140, y: -5, zoom: 9 } })).body.list;
+  assert.deepEqual(list.photoFrame, { mode: 'fill', x: 100, y: 0, zoom: 4 });
+  assert.deepEqual((await sarah('GET', '/me')).body.lists[0].photoFrame, { mode: 'fill', x: 100, y: 0, zoom: 4 });
+  list = (await sarah('PUT', `/lists/${listId}`, { title: 'Wedding', photoFrame: { mode: 'odd' } })).body.list;
+  assert.deepEqual(list.photoFrame, { mode: 'whole', x: 50, y: 50, zoom: 1 });
+  const up = (await sarah('POST', `/lists/${listId}/photo`, { type: 'image/jpeg', size: 10 })).body;
+  files.put(`lists/${listId}/${up.id}.jpg`, 10);
+  assert.equal((await sarah('POST', `/lists/${listId}/photo/${up.id}/complete`)).body.list.photoFrame, null);
+  assert.equal((await sarah('PUT', `/lists/${listId}`, { title: 'Wedding', photoFrame: 'big' })).status, 400);
+});

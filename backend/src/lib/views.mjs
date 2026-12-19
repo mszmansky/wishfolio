@@ -13,6 +13,7 @@ export function listInfo(meta, { emails = false } = {}) {
     occasion: meta.occasion ?? null,
     eventDate: meta.eventDate ?? null,
     notes: meta.notes ?? null,
+    photoFrame: meta.photoFrame ?? null,
     // Buyers see the owners' names; only owners see each other's email addresses.
     owners: (meta.owners ?? []).map((o) => ({ sub: o.sub, name: o.name ?? null, ...(emails ? { email: o.email } : {}) })),
     createdAt: meta.createdAt,

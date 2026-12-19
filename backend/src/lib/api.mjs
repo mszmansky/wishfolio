@@ -287,9 +287,20 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     return out;
   }
 
+  // How the list photo is framed: the point it's centered on (percent across and down) and a zoom.
+  function photoFrame(v) {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== 'object') throw new HttpError(400, 'Photo framing is not valid');
+    const n = (x, lo, hi, def) => { const f = Number(x ?? def); return Number.isFinite(f) ? Math.min(hi, Math.max(lo, Math.round(f * 100) / 100)) : def; };
+    // "whole": the photo in its own shape, nothing cropped; "fill": the wide banner, framed by x/y/zoom.
+    const mode = v.mode === 'fill' ? 'fill' : 'whole';
+    return { mode, x: n(v.x, 0, 100, 50), y: n(v.y, 0, 100, 50), zoom: n(v.zoom, 1, 4, 1) };
+  }
+
   function listFields(body) {
     return {
       title: str(body.title, 'List name', { max: 120, required: true }),
+      photoFrame: photoFrame(body.photoFrame),
       occasion: str(body.occasion, 'Occasion', { max: 60 }),
       eventDate: date(body.eventDate, 'Date'),
       notes: str(body.notes, 'Notes', { max: 1000 }),
@@ -315,6 +326,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
           id: m.id, title: m.title, occasion: m.occasion ?? null, eventDate: m.eventDate ?? null,
           role: l.role, ownerNames: (m.owners ?? []).map((o) => o.name || o.email.split('@')[0]),
           photoUrl: await photoLink(m),
+          photoFrame: m.photoFrame ?? null,
         };
       }));
       return { profile: await profileOut(user, profile), lists };
@@ -560,6 +572,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       if (size > LIST_PHOTO_MAX) { await files.remove([key]); throw new HttpError(400, 'List photos can be up to 8 MB'); }
       const old = meta.photo?.key;
       meta.photo = { key, type: 'image/jpeg', updatedAt: iso() };
+      delete meta.photoFrame; // a new photo starts centered
       meta.updatedAt = iso();
       await repo.put(meta);
       if (old && old !== key) await files.remove([old]);
@@ -570,6 +583,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       const meta = await requireOwner(user, idParam(id));
       if (meta.photo && files) await files.remove([meta.photo.key]);
       delete meta.photo;
+      delete meta.photoFrame;
       meta.updatedAt = iso();
       await repo.put(meta);
       return view(user, meta, 'owner');

@@ -304,7 +304,7 @@ function listCard(l) {
   const bits = [l.occasion, longDate(l.eventDate)].filter(Boolean).join(' · ');
   const who = l.role === 'buyer' ? `For ${joinNames(l.ownerNames)}` : bits;
   return `<a class="list-card" href="/list/${esc(l.id)}" data-nav>
-    <div class="band ${l.photoUrl ? 'has-photo' : ''}" style="background:${tint(l.id)}">${l.photoUrl ? `<img src="${esc(l.photoUrl)}" alt="" loading="lazy">` : ICON.gift}</div>
+    <div class="band ${l.photoUrl ? 'has-photo' : ''}" style="background:${tint(l.id)}">${l.photoUrl ? framedImg(l.photoUrl, l.photoFrame?.mode === 'fill' ? l.photoFrame : null, 'loading="lazy"') : ICON.gift}</div>
     <div class="body">
       <h3>${esc(l.title)}</h3>
       <span class="meta">${esc(who)}</span>
@@ -330,6 +330,17 @@ function renderHome() {
 }
 
 // ---------- list dialogs ----------
+// A list photo shown with its framing: centered on (x%, y%) and zoomed. Used by the banner,
+// the list cards and the framing editor, so all three match.
+const DEFAULT_FRAME = { mode: 'whole', x: 50, y: 50, zoom: 1 };
+function frameStyle(f) {
+  const { x, y, zoom } = { ...DEFAULT_FRAME, ...(f ?? {}) };
+  return `object-position:${x}% ${y}%;transform:scale(${zoom});transform-origin:${x}% ${y}%`;
+}
+function framedImg(url, frame, extra = '') {
+  return `<img src="${esc(url)}" alt="" style="${frameStyle(frame)}" ${extra}>`;
+}
+
 function detailRow(dt) {
   return `<div class="detail-row">
     <input data-label name="detailLabel" list="detail-labels" maxlength="60" placeholder="Label" aria-label="Label" value="${esc(dt.label)}">
@@ -342,12 +353,24 @@ function listDialog(existing) {
   const l = existing ?? {};
   let pending = null; // a photo chosen for a new list, uploaded once the list exists
   let latest = null;  // the list after a photo change, so the page can redraw on Cancel too
-  const photoBox = (url) => `
-      <div class="list-photo-preview">${url ? `<img src="${esc(url)}" alt="">` : ICON.gift}</div>
-      <div class="foot-btns">
+  let frame = { ...DEFAULT_FRAME, ...(l.photoFrame ?? {}) };
+  const photoBox = (url) => {
+    const fill = frame.mode === 'fill';
+    const preview = !url ? `<div class="frame-edit empty">${ICON.gift}</div>`
+      : fill ? `<div class="frame-edit" data-frame>${framedImg(url, frame, 'draggable="false"')}</div>`
+        : `<img class="frame-whole" src="${esc(url)}" alt="">`;
+    return `
+      ${url ? `<div class="seg" role="group" aria-label="Banner">
+        <button type="button" data-mode="whole" aria-pressed="${!fill}">Whole photo</button>
+        <button type="button" data-mode="fill" aria-pressed="${fill}">Fill banner</button>
+      </div>` : ''}
+      ${preview}
+      <div class="photo-controls">
+        ${url && fill ? `<label class="zoom">Zoom <input type="range" min="1" max="4" step="0.01" value="${frame.zoom}" data-zoom></label>` : ''}
         <label class="btn btn-line btn-small"><input type="file" data-list-photo accept="image/jpeg,image/png,image/webp,image/avif,.avif,image/heic,.heic" hidden>${url ? 'Change photo' : 'Add photo'}</label>
         ${url ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove-list-photo title="Remove photo" aria-label="Remove photo">${ICON.trashBtn}</button>` : ''}
       </div>`;
+  };
   return formDialog(`
     <h2 id="dialog-title">${existing ? 'Edit list' : 'New list'}</h2>
     <div class="list-photo-row" data-photo-row>${photoBox(l.photoUrl)}</div>
@@ -364,7 +387,8 @@ function listDialog(existing) {
         <button type="button" class="btn btn-line" data-close>Cancel</button>
         <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Create list'}</button>
       </div>
-    </form>`, async (v) => {
+    </form>`, async (form) => {
+    const v = { ...form, photoFrame: frame };
     if (existing) { const saved = await api('PUT', `/lists/${existing.id}`, v); latest = null; return saved; }
     const created = await api('POST', '/lists', v);
     if (!pending) return created;
@@ -372,14 +396,55 @@ function listDialog(existing) {
   }, (d) => {
     const row = d.querySelector('[data-photo-row]');
     let previewUrl = null;
-    const show = (url) => { row.innerHTML = photoBox(url); bind(); };
+    let currentUrl = l.photoUrl ?? null;
+    const show = (url) => { currentUrl = url; row.innerHTML = photoBox(url); bind(); };
+    const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+    function bindFraming() {
+      row.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+        if (frame.mode === b.dataset.mode) return;
+        frame = { ...frame, mode: b.dataset.mode };
+        show(currentUrl);
+      }));
+      const box = row.querySelector('[data-frame]');
+      const img = box?.querySelector('img');
+      const zoom = row.querySelector('[data-zoom]');
+      if (!img) return;
+      const apply = () => { img.style.cssText = frameStyle(frame); if (zoom) zoom.value = frame.zoom; };
+      // How far (in screen pixels) the picture can travel across and down at this zoom.
+      const travel = () => {
+        const W = box.clientWidth; const H = box.clientHeight;
+        const s = Math.max(W / (img.naturalWidth || W), H / (img.naturalHeight || H));
+        return { x: (img.naturalWidth || W) * s - W + W * (frame.zoom - 1), y: (img.naturalHeight || H) * s - H + H * (frame.zoom - 1) };
+      };
+      let drag = null;
+      box.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; box.setPointerCapture(e.pointerId); box.classList.add('dragging'); });
+      box.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        const t = travel();
+        if (t.x > 1) frame.x = Math.round(clamp(frame.x - ((e.clientX - drag.x) * 100) / t.x, 0, 100) * 100) / 100;
+        if (t.y > 1) frame.y = Math.round(clamp(frame.y - ((e.clientY - drag.y) * 100) / t.y, 0, 100) * 100) / 100;
+        drag = { x: e.clientX, y: e.clientY };
+        apply();
+      });
+      const end = () => { drag = null; box.classList.remove('dragging'); };
+      box.addEventListener('pointerup', end);
+      box.addEventListener('pointercancel', end);
+      box.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        frame.zoom = Math.round(clamp(frame.zoom * Math.exp(-e.deltaY * 0.002), 1, 4) * 100) / 100;
+        apply();
+      }, { passive: false });
+      zoom?.addEventListener('input', () => { frame.zoom = Number(zoom.value); apply(); });
+    }
     function bind() {
+      bindFraming();
       row.querySelector('[data-list-photo]').addEventListener('change', async (e) => {
         const file = e.target.files[0];
         e.target.value = '';
         if (!file) return;
         let blob;
         try { blob = await scaledJpeg(file); } catch { toast("That image couldn't be read. Try a JPEG or PNG.", { error: true }); return; }
+        frame = { ...DEFAULT_FRAME };
         if (!existing) {
           pending = blob;
           if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -392,6 +457,7 @@ function listDialog(existing) {
         finally { row.classList.remove('busy'); }
       });
       row.querySelector('[data-remove-list-photo]')?.addEventListener('click', async () => {
+        frame = { ...DEFAULT_FRAME };
         if (!existing) { pending = null; return show(null); }
         row.classList.add('busy');
         try { latest = await api('DELETE', `/lists/${existing.id}/photo`); show(null); toast('Photo removed'); }
@@ -761,7 +827,9 @@ function renderList(view) {
   const chip = (key, label) => `<button type="button" class="chip" data-filter="${key}" aria-pressed="${filter === key}">${label}</button>`;
 
   $main.innerHTML = `
-    ${list.photoUrl ? `<img class="list-banner" src="${esc(list.photoUrl)}" alt="">` : ''}
+    ${list.photoUrl ? (list.photoFrame?.mode === 'fill'
+    ? `<div class="list-banner">${framedImg(list.photoUrl, list.photoFrame)}</div>`
+    : `<img class="list-banner-whole" src="${esc(list.photoUrl)}" alt="">`) : ''}
     <section class="list-hero">
       <div>
         ${eyebrow ? `<span class="eyebrow">${esc(eyebrow)}</span>` : ''}
