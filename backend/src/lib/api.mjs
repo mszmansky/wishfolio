@@ -14,7 +14,7 @@ export const MAX_LISTS = 50;     // lists one person can own
 export const MAX_ITEMS = 300;    // gifts on one list
 export const MAX_OWNERS = 6;     // owners and pending co-owners on one list
 export const MAX_QTY = 99;
-export const MAX_DETAILS = 30;  // label/value details on one list (sizes, favorite color...)
+export const MAX_DETAILS = 30;  // label/value details on a profile (sizes, favorite color...)
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ID = /^[a-z0-9]{1,40}$/;
 const CODE = /^[A-Za-z0-9]{6,20}$/;
@@ -154,6 +154,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     const avatar = profile?.avatar;
     return {
       sub: user.sub, email: user.email, name: profile?.name ?? null,
+      details: profile?.details ?? [],
       avatarUrl: avatar && files ? await files.signDownload(avatar.key, { name: 'avatar', type: avatar.type }) : null,
       gravatarUrl: gravatarUrl(user.email),
     };
@@ -212,6 +213,13 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
   async function view(user, meta, role) {
     const out = await baseView(user, meta, role);
     out.list.photoUrl = await photoLink(meta);
+    // Each owner's profile details (sizes, favorite color...), for everyone on the list.
+    const owners = meta.owners ?? [];
+    const profiles = owners.length ? await repo.batchGet(owners.map((o) => ({ PK: userPk(o.sub), SK: 'PROFILE' }))) : [];
+    const bySub = new Map(profiles.map((pr) => [pr.PK.slice(5), pr]));
+    out.list.ownerDetails = owners
+      .map((o) => ({ sub: o.sub, name: o.name || (o.email ?? '').split('@')[0], details: bySub.get(o.sub)?.details ?? [] }))
+      .filter((o) => o.details.length);
     return out;
   }
 
@@ -260,7 +268,8 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     return fields;
   }
 
-  // Free-form label/value pairs ("Shirt size": "L"). Blank rows are dropped; order is kept.
+  // Free-form label/value pairs on a person's profile ("Shirt size": "L"), shown on every list
+  // they own. Blank rows are dropped; order is kept.
   function details(v) {
     if (v === undefined || v === null) return [];
     if (!Array.isArray(v)) throw new HttpError(400, 'Details must be a list');
@@ -274,14 +283,13 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       if (!value) throw new HttpError(400, `Fill in a value for "${label}"`);
       out.push({ label, value });
     }
-    if (out.length > MAX_DETAILS) throw new HttpError(400, `A list can have up to ${MAX_DETAILS} details`);
+    if (out.length > MAX_DETAILS) throw new HttpError(400, `You can have up to ${MAX_DETAILS} details`);
     return out;
   }
 
   function listFields(body) {
     return {
       title: str(body.title, 'List name', { max: 120, required: true }),
-      details: details(body.details),
       occasion: str(body.occasion, 'Occasion', { max: 60 }),
       eventDate: date(body.eventDate, 'Date'),
       notes: str(body.notes, 'Notes', { max: 1000 }),
@@ -316,6 +324,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       const name = str(body.name, 'Name', { max: 80, required: true });
       const cur = await profileOf(user);
       const updated = { ...(cur ?? {}), PK: userPk(user.sub), SK: 'PROFILE', email: user.email, name, updatedAt: iso() };
+      if (body.details !== undefined) updated.details = details(body.details);
       await repo.put(updated);
       // Keep the name on the lists this person owns up to date.
       const links = await repo.query(userPk(user.sub), 'LIST#');

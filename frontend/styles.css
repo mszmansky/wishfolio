@@ -205,6 +205,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 
 .details { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin: 22px 0 0; }
 .details div { background: var(--green-2); border: 1px solid var(--green-line); border-radius: 12px; padding: 10px 14px; min-width: 0; }
+.details-name { font: 700 22px/1.2 var(--serif); margin: 22px 0 -10px; }
 .details dt { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mint); }
 .details dd { margin: 2px 0 0; font-weight: 600; color: var(--cream); overflow-wrap: anywhere; }
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin: 24px 0 22px; }

@@ -358,21 +358,13 @@ function listDialog(existing) {
         <div class="field"><label for="f-date">Date</label><input id="f-date" name="eventDate" type="date" value="${esc(l.eventDate)}"></div>
       </div>
       <datalist id="occasions">${OCCASIONS.map((o) => `<option value="${o}">`).join('')}</datalist>
-      <datalist id="detail-labels">${DETAIL_LABELS.map((o) => `<option value="${o}">`).join('')}</datalist>
-      <fieldset class="details-edit">
-        <legend>Details</legend>
-        <div data-detail-rows>${(l.details ?? []).map(detailRow).join('')}</div>
-        <button type="button" class="btn btn-line btn-small" data-add-detail>${ICON.plus}Add detail</button>
-      </fieldset>
       <div class="field"><label for="f-notes">Notes for gift givers</label><textarea id="f-notes" name="notes" maxlength="1000">${esc(l.notes)}</textarea></div>
       <p class="form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-line" data-close>Cancel</button>
         <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Create list'}</button>
       </div>
-    </form>`, async (form, d) => {
-    const v = { ...form, details: [...d.querySelectorAll('.detail-row')].map((r) => ({ label: r.querySelector('[data-label]').value, value: r.querySelector('[data-value]').value })) };
-    delete v.detailLabel; delete v.detailValue;
+    </form>`, async (v) => {
     if (existing) { const saved = await api('PUT', `/lists/${existing.id}`, v); latest = null; return saved; }
     const created = await api('POST', '/lists', v);
     if (!pending) return created;
@@ -408,12 +400,6 @@ function listDialog(existing) {
       });
     }
     bind();
-    const rows = d.querySelector('[data-detail-rows]');
-    d.querySelector('[data-add-detail]').addEventListener('click', () => {
-      rows.insertAdjacentHTML('beforeend', detailRow({}));
-      rows.lastElementChild.querySelector('[data-label]').focus();
-    });
-    rows.addEventListener('click', (e) => { e.target.closest('[data-remove-detail]')?.closest('.detail-row').remove(); });
     $dialog.addEventListener('close', () => { if (latest && listCache?.list.id === existing?.id) renderList(latest); }, { once: true });
   });
 }
@@ -576,18 +562,31 @@ function settingsDialog() {
     <form novalidate>
       <div class="field"><label for="p-name">Name</label><input id="p-name" name="name" maxlength="80" required value="${esc(p.name)}" autofocus></div>
       <div class="field"><label for="p-email">Email</label><input id="p-email" value="${esc(p.email)}" readonly></div>
+      <datalist id="detail-labels">${DETAIL_LABELS.map((o) => `<option value="${o}">`).join('')}</datalist>
+      <fieldset class="details-edit">
+        <legend>Details</legend>
+        <div data-detail-rows>${(p.details ?? []).map(detailRow).join('')}</div>
+        <button type="button" class="btn btn-line btn-small" data-add-detail>${ICON.plus}Add detail</button>
+      </fieldset>
       <p class="form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-line" data-close>Cancel</button>
         <button type="submit" class="btn btn-dark">Save</button>
       </div>
-    </form>`, async (v) => {
-    const { profile } = await api('PUT', '/me', { name: v.name });
+    </form>`, async (v, d) => {
+    const details = [...d.querySelectorAll('.detail-row')].map((r) => ({ label: r.querySelector('[data-label]').value, value: r.querySelector('[data-value]').value }));
+    const { profile } = await api('PUT', '/me', { name: v.name, details });
     me.profile = profile;
     renderNav();
     toast('Saved');
     if (location.pathname.startsWith('/list/')) render();
   }, (d) => {
+    const rows = d.querySelector('[data-detail-rows]');
+    d.querySelector('[data-add-detail]').addEventListener('click', () => {
+      rows.insertAdjacentHTML('beforeend', detailRow({}));
+      rows.lastElementChild.querySelector('[data-label]').focus();
+    });
+    rows.addEventListener('click', (e) => { e.target.closest('[data-remove-detail]')?.closest('.detail-row').remove(); });
     const row = d.querySelector('[data-avatar-row]');
     const refresh = (profile) => {
       me.profile = profile;
@@ -732,6 +731,15 @@ function buyerCard(item) {
   </article>`;
 }
 
+// Each owner's profile details (sizes, favorite color...). With co-owners, each under their name.
+function ownerDetailsHtml(list) {
+  const groups = list.ownerDetails ?? [];
+  if (!groups.length) return '';
+  const tiles = (g) => `<dl class="details">${g.details.map((dt) => `<div><dt>${esc(dt.label)}</dt><dd>${esc(dt.value)}</dd></div>`).join('')}</dl>`;
+  if (list.owners.length === 1) return tiles(groups[0]);
+  return groups.map((g) => `<h2 class="details-name">${esc(g.name)}</h2>${tiles(g)}`).join('');
+}
+
 function renderList(view) {
   listCache = view;
   const { list, role } = view;
@@ -763,7 +771,7 @@ function renderList(view) {
       </div>
       <div class="stats">${stats}</div>
     </section>
-    ${list.details?.length ? `<dl class="details">${list.details.map((dt) => `<div><dt>${esc(dt.label)}</dt><dd>${esc(dt.value)}</dd></div>`).join('')}</dl>` : ''}
+    ${ownerDetailsHtml(list)}
     <div class="toolbar">
       ${owner
     ? `<div class="hero-actions"><button type="button" class="btn btn-gold" id="add">${ICON.plus}Add gift</button>
