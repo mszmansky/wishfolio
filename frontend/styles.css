@@ -166,8 +166,9 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 }
 .list-card:hover { color: var(--ink); transform: translateY(-2px); }
 .list-card .band { height: 76px; display: flex; align-items: center; justify-content: center; }
-.list-card .band.has-photo { height: 130px; }
-.list-card .band img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.list-card .band.has-photo { height: 130px; position: relative; overflow: hidden; }
+/* Pinned to the band (not a flex item), so Safari crops it to fill instead of squeezing it. */
+.list-card .band img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
 .list-card .band svg { width: 34px; height: 34px; stroke: var(--cream); }
 .list-card .body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 4px; }
 .list-card h3 { font: 600 21px/1.2 var(--serif); margin: 0; }
@@ -182,15 +183,15 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 @media (prefers-reduced-motion: no-preference) { .list-card { transition: transform 0.15s ease; } }
 
 /* ---------- list page ---------- */
-.list-banner { width: 100%; height: clamp(160px, 26vw, 300px); border-radius: var(--radius); margin: 8px 0 4px; background: var(--green-2); overflow: hidden; }
-.list-banner img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.list-banner { position: relative; width: 100%; height: clamp(160px, 26vw, 300px); border-radius: var(--radius); margin: 8px 0 4px; background: var(--green-2); overflow: hidden; }
+.list-banner img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
 .list-banner-whole { display: block; width: 100%; height: auto; max-height: 520px; object-fit: contain; border-radius: var(--radius); margin: 8px 0 4px; background: var(--green-2); }
 .list-photo-row { display: flex; flex-direction: column; gap: 10px; margin: -4px 0 18px; }
 .list-photo-row.busy { opacity: .45; pointer-events: none; }
 .frame-edit { width: 100%; aspect-ratio: 100 / 26; border-radius: 12px; overflow: hidden; background: var(--green); position: relative; cursor: grab; touch-action: none; user-select: none; }
 .frame-edit.dragging { cursor: grabbing; }
 .frame-edit.empty { aspect-ratio: auto; height: 90px; width: 160px; cursor: default; display: flex; align-items: center; justify-content: center; }
-.frame-edit img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.frame-edit img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; pointer-events: none; }
 .frame-edit svg { width: 30px; height: 30px; stroke: var(--cream); }
 .frame-whole { display: block; width: 100%; height: auto; max-height: 240px; object-fit: contain; border-radius: 12px; background: var(--green); }
 .seg { display: inline-flex; align-self: flex-start; border: 1px solid #CFC6AE; border-radius: 10px; overflow: hidden; }
