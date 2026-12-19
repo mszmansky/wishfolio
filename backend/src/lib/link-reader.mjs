@@ -57,9 +57,43 @@ function absolute(src, base) {
   } catch { return null; }
 }
 
-/** The best picture URL in a page's HTML, or null. Pure; unit tested. */
-export function extractImage(html, baseUrl) {
-  const head = html.slice(0, 600_000);
+// A site-wide picture rather than this page's: the theme's or a logo, placeholder or default.
+const GENERIC = /\/(themes?|assets|static|skin|branding)\/|(^|[^a-z])(logos?|placeholder|default|favicon|sprites?)([^a-z]|$)|share[-_]?image|og[-_]?image|social[-_]?(card|share)/i;
+// Whole words only, so "blanket" or "starfish" aren't mistaken for "blank" or "star".
+const NOT_PRODUCT = /(^|[^a-z])(logos?|icons?|sprites?|avatars?|badges?|banners?|spinner|loader|pixel|tracking|blank|spacer|placeholder|flags?|payments?|ratings?|stars?|arrows?|social|facebook|twitter|instagram|youtube|pinterest)([^a-z]|$)|\.svg(\?|$)|\.gif(\?|$)/i;
+const words = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w.length > 2 && !['the', 'and', 'for', 'with', 'from', 'cover', 'jpg', 'jpeg', 'png', 'webp', 'image', 'img', 'www', 'com', 'wp', 'content', 'uploads'].includes(w));
+
+/** The picture in the page body that best matches the product, or null. */
+function contentImage(head, baseUrl, name) {
+  const want = new Set(words(name));
+  let best = null;
+  let i = 0;
+  for (const m of head.matchAll(/<img\b[^>]*>/gi)) {
+    const a = attrs(m[0]);
+    const srcset = (a['data-srcset'] || a.srcset || '').split(',').map((x) => x.trim().split(/\s+/)).filter((x) => x[0]);
+    const biggest = srcset.sort((x, y) => (parseFloat(y[1]) || 0) - (parseFloat(x[1]) || 0))[0]?.[0];
+    const src = [a['data-src'], a['data-lazy-src'], a['data-original'], a.src, biggest].find((x) => x && !x.startsWith('data:'));
+    const url = src && absolute(src, baseUrl);
+    if (!url || NOT_PRODUCT.test(url) || GENERIC.test(url)) continue;
+    const w = parseInt(a.width, 10);
+    const h = parseInt(a.height, 10);
+    if ((w && w < 150) || (h && h < 150)) continue;
+    const label = `${a.alt ?? ''} ${a.title ?? ''} ${decodeURIComponent(new URL(url).pathname.split('/').pop())}`;
+    const matched = words(label).filter((x) => want.has(x)).length;
+    let score = matched * 3;
+    if (/cover|main|hero|product|primary|featured|large/i.test(label)) score += 2;
+    if (/back|rear|thumb|small|mini|tiny/i.test(label)) score -= 3;
+    if (/\/uploads\/|\/products?\/|\/images?\/|cdn/i.test(url)) score += 1;
+    score -= i++ * 0.01; // earlier on the page wins a tie
+    if (matched && (!best || score > best.score)) best = { url, score };
+  }
+  return best?.url ?? null;
+}
+
+/** The best picture URL in a page's HTML, or null. Pure; unit tested.
+ * `name` (the product name, when known) helps pick the right picture out of the page body. */
+export function extractImage(html, baseUrl, name) {
+  const head = html.slice(0, 1_500_000);
   const metas = [...head.matchAll(/<meta\b[^>]*>/gi)].map((m) => attrs(m[0]));
   const meta = (...keys) => {
     for (const k of keys) {
@@ -68,14 +102,10 @@ export function extractImage(html, baseUrl) {
     }
     return null;
   };
-  const candidates = [
-    meta('og:image:secure_url', 'og:image', 'og:image:url', 'twitter:image', 'twitter:image:src', 'image'),
-  ];
-  for (const m of head.matchAll(/<link\b[^>]*>/gi)) {
-    const a = attrs(m[0]);
-    if ((a.rel ?? '').toLowerCase() === 'image_src' && a.href) candidates.push(a.href);
-  }
+  // Amazon product pages: the main picture.
+  const amazon = /id="landingImage"[^>]*data-old-hires="([^"]+)"/i.exec(head) ?? /data-old-hires="([^"]+)"[^>]*id="landingImage"/i.exec(head);
   // Structured data (schema.org Product): "image": "..." or ["...", ...] or { "url": "..." }
+  let ld = null;
   for (const m of head.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
     try {
       const walk = (node) => {
@@ -89,13 +119,25 @@ export function extractImage(html, baseUrl) {
         }
         return walk(node['@graph']);
       };
-      candidates.push(walk(JSON.parse(m[1].trim())));
+      ld ??= walk(JSON.parse(m[1].trim()));
     } catch { /* not valid JSON */ }
   }
-  // Amazon product pages: the main picture.
-  const amazon = /id="landingImage"[^>]*data-old-hires="([^"]+)"/i.exec(head) ?? /data-old-hires="([^"]+)"[^>]*id="landingImage"/i.exec(head);
-  if (amazon) candidates.push(decode(amazon[1]));
-
+  const preview = meta('og:image:secure_url', 'og:image', 'og:image:url', 'twitter:image', 'twitter:image:src', 'image');
+  let linkImage = null;
+  for (const m of head.matchAll(/<link\b[^>]*>/gi)) {
+    const a = attrs(m[0]);
+    if ((a.rel ?? '').toLowerCase() === 'image_src' && a.href) linkImage = a.href;
+  }
+  const real = (u) => u && !GENERIC.test(u);
+  // Specific product pictures first; a site-wide default preview picture only as a last resort.
+  const candidates = [
+    amazon && decode(amazon[1]),
+    real(ld) && ld,
+    real(preview) && preview,
+    real(linkImage) && linkImage,
+    contentImage(head, baseUrl, name ?? meta('og:title', 'twitter:title') ?? /<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1]),
+    ld, preview, linkImage,
+  ];
   for (const c of candidates) {
     const u = c && absolute(c, baseUrl);
     if (u) return u;
@@ -162,7 +204,7 @@ export function extractDetails(html, baseUrl) {
   const price = toPrice(amazonPrice) ?? products.map((p) => offerPrice(p.offers)).find(Boolean)
     ?? toPrice(meta('product:price:amount', 'og:price:amount', 'price')) ?? null;
 
-  return { name: name || null, price, imageUrl: extractImage(html, baseUrl) };
+  return { name: name || null, price, imageUrl: extractImage(html, baseUrl, name) };
 }
 
 // Private, loopback, link-local and other non-public addresses.

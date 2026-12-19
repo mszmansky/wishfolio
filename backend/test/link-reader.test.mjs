@@ -95,3 +95,33 @@ test('names come out with HTML character codes turned into the real characters',
   const ld = '<script type="application/ld+json">{"@type":"Product","name":"Mother&#8217;s Day Card"}</script>';
   assert.equal(extractDetails(ld, 'https://x.com/').name, 'Mother\u2019s Day Card');
 });
+
+test('a site-wide default preview picture loses to the product picture in the page', () => {
+  // Like rush.com: og:image is the site logo; the album cover is in the page.
+  const page = `<meta property="og:title" content="A Farewell To Kings">
+    <meta property="og:image" content="https://www.rush.com/wp-content/themes/rush/assets/img/rush.png">
+    <img src="https://www.rush.com/wp-content/themes/rush/assets/img/logo.svg" alt="Rush">
+    <img src="https://www.rush.com/wp-content/uploads/2014/12/farewell-to-kings-cover-600x600.jpg" alt="RUSH A Farewell to Kings Cover" width="600" height="600">
+    <img src="https://www.rush.com/wp-content/uploads/2014/12/farewell-to-kings-back-cover-600x600.jpg" alt="RUSH A Farewell to Kings Back Cover" width="600" height="600">
+    <img src="https://www.rush.com/wp-content/uploads/2014/12/kings-thumb-50x50.jpg" alt="A Farewell to Kings" width="50" height="50">`;
+  const d = extractDetails(page, 'https://www.rush.com/albums/a-farewell-to-kings/');
+  assert.equal(d.name, 'A Farewell To Kings');
+  assert.equal(d.imageUrl, 'https://www.rush.com/wp-content/uploads/2014/12/farewell-to-kings-cover-600x600.jpg');
+  // Back cover listed first still loses to the front cover.
+  const flipped = page.replace(/(<img[^>]*cover-600[^>]*>)\s*(<img[^>]*back-cover[^>]*>)/, '$2$1');
+  assert.equal(extractDetails(flipped, 'https://www.rush.com/albums/a-farewell-to-kings/').imageUrl, 'https://www.rush.com/wp-content/uploads/2014/12/farewell-to-kings-cover-600x600.jpg');
+  // A lazy-loaded picture (data-src / srcset) counts too.
+  const lazy = '<title>Cozy Throw Blanket</title><img src="data:image/gif;base64,R0lG" data-srcset="/i/cozy-throw-blanket-300.jpg 300w, /i/cozy-throw-blanket-1200.jpg 1200w" alt="Cozy throw blanket">';
+  assert.equal(extractDetails(lazy, 'https://shop.com/p').imageUrl, 'https://shop.com/i/cozy-throw-blanket-1200.jpg');
+  // A real product og:image still wins, and a default one is used if nothing in the page matches.
+  assert.equal(extractDetails('<meta property="og:title" content="Mug"><meta property="og:image" content="https://cdn.shop.com/p/mug.jpg"><img src="/x/mug-alt.jpg" alt="Mug">', 'https://shop.com/').imageUrl, 'https://cdn.shop.com/p/mug.jpg');
+  assert.equal(extractDetails('<meta property="og:title" content="Gift card"><meta property="og:image" content="https://shop.com/themes/shop/logo.png">', 'https://shop.com/').imageUrl, 'https://shop.com/themes/shop/logo.png');
+});
+
+test('product names that contain filter words are not mistaken for logos or spacers', () => {
+  const p = (n, f) => `<title>${n}</title><img src="/img/${f}" alt="${n}" width="600">`;
+  assert.equal(extractDetails(p('Wool Blanket', 'wool-blanket.jpg'), 'https://s.com/').imageUrl, 'https://s.com/img/wool-blanket.jpg');
+  assert.equal(extractDetails(p('Starfish Plush', 'starfish-plush.jpg'), 'https://s.com/').imageUrl, 'https://s.com/img/starfish-plush.jpg');
+  assert.equal(extractDetails(p('Flagstone Coasters', 'flagstone-coasters.jpg'), 'https://s.com/').imageUrl, 'https://s.com/img/flagstone-coasters.jpg');
+  assert.equal(extractDetails(p('Wool Blanket', 'site-logo.png'), 'https://s.com/').imageUrl, null);
+});
