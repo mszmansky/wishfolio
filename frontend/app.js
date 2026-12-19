@@ -345,7 +345,7 @@ function listDialog(existing) {
   const photoBox = (url) => `
       <div class="list-photo-preview">${url ? `<img src="${esc(url)}" alt="">` : ICON.gift}</div>
       <div class="foot-btns">
-        <label class="btn btn-line btn-small"><input type="file" data-list-photo accept="image/jpeg,image/png,image/webp,image/heic,.heic" hidden>${url ? 'Change photo' : 'Add photo'}</label>
+        <label class="btn btn-line btn-small"><input type="file" data-list-photo accept="image/jpeg,image/png,image/webp,image/avif,.avif,image/heic,.heic" hidden>${url ? 'Change photo' : 'Add photo'}</label>
         ${url ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove-list-photo title="Remove photo" aria-label="Remove photo">${ICON.trashBtn}</button>` : ''}
       </div>`;
   return formDialog(`
@@ -552,7 +552,7 @@ function settingsDialog() {
         ${pr.avatarUrl ? `<button type="button" class="avatar-remove" data-remove-avatar title="Remove photo" aria-label="Remove photo">${ICON.trash}</button>` : ''}
       </div>
       <label class="btn btn-line btn-small">
-        <input type="file" data-avatar-input accept="image/jpeg,image/png,image/webp,image/heic,.heic" hidden>
+        <input type="file" data-avatar-input accept="image/jpeg,image/png,image/webp,image/avif,.avif,image/heic,.heic" hidden>
         ${pr.avatarUrl ? 'Change photo' : 'Upload photo'}
       </label>`;
   return formDialog(`
