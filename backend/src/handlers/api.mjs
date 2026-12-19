@@ -3,6 +3,7 @@ import { createCognitoVerifier } from '../lib/auth.mjs';
 import { createSesMailer } from '../lib/mailer.mjs';
 import { createDynamoRepo } from '../lib/repo.mjs';
 import { createImageFinder } from '../lib/image-finder.mjs';
+import { createS3Files } from '../lib/files.mjs';
 
 const env = process.env;
 
@@ -12,4 +13,5 @@ export const handler = createApi({
   mailer: createSesMailer({ from: env.SENDER_EMAIL, configurationSet: env.SES_CONFIGURATION_SET }),
   appUrl: env.APP_URL,
   findImage: createImageFinder(),
+  files: env.FILES_BUCKET ? createS3Files({ bucket: env.FILES_BUCKET }) : undefined,
 });

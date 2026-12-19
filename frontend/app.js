@@ -33,8 +33,20 @@ const ICON = {
   plus: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   more: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   chevron: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>',
+  trash: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
   share: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
 };
+
+// The profile photo in a circle, or initials when there's no photo (same as the other apps).
+function initials(p, email) {
+  const fromName = String(p?.name ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('');
+  return (fromName || (email || '?')[0]).toUpperCase();
+}
+function avatarHtml(p, email, size) {
+  return p?.avatarUrl
+    ? `<img class="avatar" src="${esc(p.avatarUrl)}" alt="" width="${size}" height="${size}">`
+    : `<span class="avatar avatar-initials" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px" aria-hidden="true">${esc(initials(p, email))}</span>`;
+}
 
 function toast(message, { error = false } = {}) {
   $toast.textContent = message;
@@ -154,7 +166,7 @@ function renderNav() {
   $nav.innerHTML = `
     <a href="/" data-nav class="nav-text" ${location.pathname === '/' ? 'aria-current="page"' : ''}>My lists</a>
     <div class="account">
-      <button type="button" class="account-btn" aria-haspopup="menu" aria-expanded="false"><span>${esc(email)}</span>${ICON.chevron}</button>
+      <button type="button" class="account-btn" aria-haspopup="menu" aria-expanded="false">${avatarHtml(me?.profile, email, 28)}<span>${esc(email)}</span>${ICON.chevron}</button>
       <div class="menu" role="menu" hidden>
         <button type="button" role="menuitem" data-act="settings">Settings</button>
         <a role="menuitem" href="/help.html">Help</a>
@@ -411,9 +423,19 @@ function ownersDialog(view) {
 
 function settingsDialog() {
   const p = me?.profile ?? {};
+  const photoRow = (pr) => `
+      <div class="avatar-edit">
+        <div data-avatar-preview>${avatarHtml(pr, pr.email, 72)}</div>
+        ${pr.avatarUrl ? `<button type="button" class="avatar-remove" data-remove-avatar title="Remove photo" aria-label="Remove photo">${ICON.trash}</button>` : ''}
+      </div>
+      <label class="btn btn-line btn-small">
+        <input type="file" data-avatar-input accept="image/jpeg,image/png,image/webp,image/heic,.heic" hidden>
+        ${pr.avatarUrl ? 'Change photo' : 'Upload photo'}
+      </label>`;
   return formDialog(`
     <h2 id="dialog-title">Settings</h2>
     <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true">Profile</button></div>
+    <div class="avatar-row" data-avatar-row>${photoRow(p)}</div>
     <form novalidate>
       <div class="field"><label for="p-name">Name</label><input id="p-name" name="name" maxlength="80" required value="${esc(p.name)}" autofocus></div>
       <div class="field"><label for="p-email">Email</label><input id="p-email" value="${esc(p.email)}" readonly></div>
@@ -425,9 +447,64 @@ function settingsDialog() {
     </form>`, async (v) => {
     const { profile } = await api('PUT', '/me', { name: v.name });
     me.profile = profile;
+    renderNav();
     toast('Saved');
     if (location.pathname.startsWith('/list/')) render();
+  }, (d) => {
+    const row = d.querySelector('[data-avatar-row]');
+    const refresh = (profile) => {
+      me.profile = profile;
+      row.innerHTML = photoRow(profile);
+      bindPhoto();
+      renderNav();
+    };
+    function bindPhoto() {
+      row.querySelector('[data-avatar-input]').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        row.classList.add('busy');
+        try {
+          let blob;
+          try { blob = await squareJpeg(file); } catch { throw new Error("That image couldn't be read. Try a JPEG or PNG."); }
+          const { id, uploadUrl } = await api('POST', '/me/avatar', { type: 'image/jpeg', size: blob.size });
+          const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: blob });
+          if (!put.ok) throw new Error(`Upload failed (${put.status})`);
+          refresh((await api('POST', `/me/avatar/${id}/complete`, { type: 'image/jpeg' })).profile);
+          toast('Photo updated');
+        } catch (err) {
+          toast(err.message, { error: true });
+        } finally {
+          row.classList.remove('busy');
+        }
+      });
+      row.querySelector('[data-remove-avatar]')?.addEventListener('click', async () => {
+        row.classList.add('busy');
+        try {
+          refresh((await api('DELETE', '/me/avatar')).profile);
+          toast('Photo removed');
+        } catch (err) {
+          toast(err.message, { error: true });
+        } finally {
+          row.classList.remove('busy');
+        }
+      });
+    }
+    bindPhoto();
   });
+}
+
+// Profile photos are cropped to a centered square and saved as a 400px JPEG before upload.
+async function squareJpeg(file, size = 400) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const side = Math.min(bitmap.width, bitmap.height);
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
+  bitmap.close?.();
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not process that image'))), 'image/jpeg', 0.88));
 }
 
 function qtyDialog(item) {

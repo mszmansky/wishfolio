@@ -97,6 +97,7 @@ function route(method, path) {
   };
   const table = [
     ['GET', '/me', 'getMe'], ['PUT', '/me', 'putMe'],
+    ['POST', '/me/avatar', 'avatarUpload'], ['POST', '/me/avatar/:aid/complete', 'avatarComplete'], ['DELETE', '/me/avatar', 'avatarRemove'],
     ['POST', '/lists', 'createList'],
     ['GET', '/lists/:id', 'getList'], ['PUT', '/lists/:id', 'updateList'], ['DELETE', '/lists/:id', 'deleteList'],
     ['POST', '/lists/:id/items', 'addItem'],
@@ -122,10 +123,28 @@ function route(method, path) {
  * @param {object} [deps.mailer]    { send({ to, subject, html, text }) }
  * @param {string} [deps.appUrl]
  * @param {Function} [deps.findImage] (url) => picture URL or null, for gifts saved with a link but no picture
+ * @param {object} [deps.files]     private photo storage (files.mjs)
  * @param {Function} [deps.now]
  */
-export function createApi({ repo, verify, mailer, appUrl = '', findImage, now = () => new Date() }) {
+export function createApi({ repo, verify, mailer, appUrl = '', findImage, files, now = () => new Date() }) {
   const iso = () => now().toISOString();
+
+  // ---------- profile photo (same as Vehicle Maintenance and Occasions Address Book) ----------
+  // The browser crops the photo to a square JPEG, asks for an upload link, PUTs the file straight
+  // to the private bucket, then calls complete so the API can check it arrived and is small enough.
+  const AVATAR_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+  const AVATAR_MAX = 5 * 1024 * 1024;
+  const avatarKey = (sub, id, type) => `avatars/${sub}/${id}.${AVATAR_TYPES[type]}`;
+  const needFiles = () => { if (!files) throw new HttpError(503, 'Photo storage is not set up'); };
+
+  // The profile as the app sees it: the stored photo becomes a link that works for an hour.
+  async function profileOut(user, profile) {
+    const avatar = profile?.avatar;
+    return {
+      sub: user.sub, email: user.email, name: profile?.name ?? null,
+      avatarUrl: avatar && files ? await files.signDownload(avatar.key, { name: 'avatar', type: avatar.type }) : null,
+    };
+  }
 
   async function profileOf(user) {
     return repo.get(userPk(user.sub), 'PROFILE');
@@ -238,13 +257,14 @@ export function createApi({ repo, verify, mailer, appUrl = '', findImage, now = 
           role: l.role, ownerNames: (m.owners ?? []).map((o) => o.name || o.email.split('@')[0]),
         };
       });
-      return { profile: { sub: user.sub, email: user.email, name: profile?.name ?? null }, lists };
+      return { profile: await profileOut(user, profile), lists };
     },
 
     async putMe(user, body) {
       const name = str(body.name, 'Name', { max: 80, required: true });
       const cur = await profileOf(user);
-      await repo.put({ ...(cur ?? {}), PK: userPk(user.sub), SK: 'PROFILE', email: user.email, name, updatedAt: iso() });
+      const updated = { ...(cur ?? {}), PK: userPk(user.sub), SK: 'PROFILE', email: user.email, name, updatedAt: iso() };
+      await repo.put(updated);
       // Keep the name on the lists this person owns up to date.
       const links = await repo.query(userPk(user.sub), 'LIST#');
       for (const l of links.filter((x) => x.role === 'owner')) {
@@ -253,7 +273,44 @@ export function createApi({ repo, verify, mailer, appUrl = '', findImage, now = 
         meta.owners = (meta.owners ?? []).map((o) => (o.sub === user.sub ? { ...o, name } : o));
         await repo.put(meta);
       }
-      return { profile: { sub: user.sub, email: user.email, name } };
+      return { profile: await profileOut(user, updated) };
+    },
+
+    async avatarUpload(user, body) {
+      needFiles();
+      const type = String(body.type ?? '');
+      if (!AVATAR_TYPES[type]) throw new HttpError(400, 'Use a JPEG, PNG or WebP image');
+      const size = Number(body.size);
+      if (!Number.isInteger(size) || size < 1) throw new HttpError(400, 'File size is required');
+      if (size > AVATAR_MAX) throw new HttpError(400, 'Profile photos can be up to 5 MB');
+      const id = newId();
+      return { id, uploadUrl: await files.signUpload(avatarKey(user.sub, id, type), { type, size }) };
+    },
+
+    async avatarComplete(user, body, { aid }) {
+      needFiles();
+      if (!/^[a-f0-9]{16}$/.test(aid ?? '')) throw new HttpError(400, 'Invalid upload');
+      const type = String(body.type ?? '');
+      if (!AVATAR_TYPES[type]) throw new HttpError(400, 'Use a JPEG, PNG or WebP image');
+      const key = avatarKey(user.sub, aid, type);
+      const size = await files.size(key);
+      if (size === null) throw new HttpError(409, 'The upload did not finish. Please try again.');
+      if (size > AVATAR_MAX) { await files.remove([key]); throw new HttpError(400, 'Profile photos can be up to 5 MB'); }
+      const cur = (await profileOf(user)) ?? { PK: userPk(user.sub), SK: 'PROFILE', email: user.email };
+      const old = cur.avatar?.key;
+      const updated = { ...cur, avatar: { key, type, updatedAt: iso() } };
+      await repo.put(updated);
+      if (old && old !== key) await files.remove([old]);
+      return { profile: await profileOut(user, updated) };
+    },
+
+    async avatarRemove(user) {
+      const cur = await profileOf(user);
+      if (!cur) return { profile: await profileOut(user, null) };
+      if (cur.avatar && files) await files.remove([cur.avatar.key]);
+      const { avatar, ...rest } = cur;
+      await repo.put(rest);
+      return { profile: await profileOut(user, rest) };
     },
 
     async createList(user, body) {

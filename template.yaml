@@ -63,6 +63,7 @@ Globals:
     Environment:
       Variables:
         TABLE_NAME: !Ref Table
+        FILES_BUCKET: !Ref FilesBucket
         SENDER_EMAIL: !Ref SenderEmail
         SES_CONFIGURATION_SET: !Ref SesConfigurationSet
         APP_URL: !If [HasAppDomain, !Sub 'https://${AppDomain}', !Sub 'https://${Distribution.DomainName}']
@@ -85,6 +86,56 @@ Resources:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
         SSEEnabled: true
+
+  # ---------- Profile photos ----------
+  # Private and encrypted; the browser uploads and views through short-lived signed links.
+  FilesBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: CleanUp
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !Sub https://${Distribution.DomainName}
+              - !Ref DevOrigin
+              - !If [HasAppDomain, !Sub 'https://${AppDomain}', !Ref AWS::NoValue]
+              - !If [HasAltDomain, !Sub 'https://${AppAltDomain}', !Ref AWS::NoValue]
+            AllowedMethods: [PUT, GET]
+            AllowedHeaders: [content-type]
+            MaxAge: 3000
+
+  FilesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FilesBucket
+      PolicyDocument:
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt FilesBucket.Arn
+              - !Sub ${FilesBucket.Arn}/*
+            Condition:
+              Bool: { 'aws:SecureTransport': 'false' }
 
   # ---------- Sign-in (Cognito) ----------
   # Passwordless: anyone can sign up with their email address, and every sign-in is a code
@@ -188,6 +239,7 @@ Resources:
           COGNITO_CLIENT_ID: !Ref UserPoolClient
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - S3CrudPolicy: { BucketName: !Ref FilesBucket }
         - Statement:
             - Effect: Allow   # co-owner invitation emails
               Action: ses:SendEmail
@@ -343,5 +395,8 @@ Outputs:
     Value: !Ref WebBucket
   DistributionId:
     Value: !Ref Distribution
+  FilesBucketName:
+    Description: Private bucket holding profile photos
+    Value: !Ref FilesBucket
   TableName:
     Value: !Ref Table

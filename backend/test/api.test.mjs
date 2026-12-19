@@ -228,3 +228,34 @@ test('a gift saved with a link and no picture gets the store picture', async () 
   items = (await sarah('POST', `/lists/${listId}/items`, { name: 'Socks', url: 'https://shop.com/socks' })).body.items;
   assert.equal(items.find((i) => i.name === 'Socks').imageUrl, null);
 });
+
+test('profile photo: upload, replace and remove', async () => {
+  const { createFakeFiles } = await import('./helpers.mjs');
+  const files = createFakeFiles();
+  const ctx = setup({ files });
+  const mike = ctx.as('mike');
+  await mike('PUT', '/me', { name: 'Mike' });
+  assert.equal((await mike('POST', '/me/avatar', { type: 'image/gif', size: 10 })).status, 400);
+  assert.equal((await mike('POST', '/me/avatar', { type: 'image/jpeg', size: 6 * 1024 * 1024 })).status, 400);
+
+  const first = (await mike('POST', '/me/avatar', { type: 'image/jpeg', size: 1000 })).body;
+  assert.match(first.uploadUrl, /avatars\/mike\//);
+  assert.equal((await mike('POST', `/me/avatar/${first.id}/complete`, { type: 'image/jpeg' })).status, 409, 'not uploaded yet');
+  files.put(`avatars/mike/${first.id}.jpg`, 1000);
+  let profile = (await mike('POST', `/me/avatar/${first.id}/complete`, { type: 'image/jpeg' })).body.profile;
+  assert.equal(profile.avatarUrl, `https://download.test/avatars/mike/${first.id}.jpg`);
+  assert.equal(profile.name, 'Mike');
+  assert.equal((await mike('GET', '/me')).body.profile.avatarUrl, profile.avatarUrl);
+
+  const second = (await mike('POST', '/me/avatar', { type: 'image/jpeg', size: 900 })).body;
+  files.put(`avatars/mike/${second.id}.jpg`, 900);
+  await mike('POST', `/me/avatar/${second.id}/complete`, { type: 'image/jpeg' });
+  assert.deepEqual([...files.objects.keys()], [`avatars/mike/${second.id}.jpg`], 'the old photo is deleted');
+
+  profile = (await mike('DELETE', '/me/avatar')).body.profile;
+  assert.equal(profile.avatarUrl, null);
+  assert.equal(files.objects.size, 0);
+  assert.equal((await mike('GET', '/me')).body.profile.name, 'Mike');
+  // Someone else can't finish an upload into another person's folder: keys are always their own.
+  assert.equal((await ctx.as('eve')('POST', `/me/avatar/${second.id}/complete`, { type: 'image/jpeg' })).status, 409);
+});

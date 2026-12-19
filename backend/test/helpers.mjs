@@ -41,6 +41,19 @@ export function createMemoryRepo() {
   return repo;
 }
 
+// Stand-in for files.mjs: "uploads" are recorded by the test with put().
+export function createFakeFiles() {
+  const objects = new Map();
+  return {
+    objects,
+    put(key, size) { objects.set(key, size); },
+    async signUpload(key, { type, size }) { return `https://upload.test/${key}?type=${type}&size=${size}`; },
+    async signDownload(key) { return `https://download.test/${key}`; },
+    async size(key) { return objects.has(key) ? objects.get(key) : null; },
+    async remove(keys) { for (const k of keys) objects.delete(k); },
+  };
+}
+
 export function createFakeMailer() {
   const sent = [];
   return { sent, async send(m) { sent.push(m); } };
@@ -53,10 +66,10 @@ export async function fakeVerify(header) {
   return { sub: t[1], email: t[2] };
 }
 
-export function setup({ findImage } = {}) {
+export function setup({ findImage, files } = {}) {
   const repo = createMemoryRepo();
   const mailer = createFakeMailer();
-  const handler = createApi({ repo, verify: fakeVerify, mailer, appUrl: 'https://wishfolio.org', findImage });
+  const handler = createApi({ repo, verify: fakeVerify, mailer, appUrl: 'https://wishfolio.org', findImage, files });
   const as = (sub, email = `${sub}@example.com`) => async (method, path, body) => {
     const res = await handler({
       requestContext: { http: { method } }, rawPath: path,

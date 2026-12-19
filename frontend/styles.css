@@ -51,11 +51,28 @@ button { cursor: pointer; }
 
 .account { position: relative; }
 .account-btn {
-  display: flex; align-items: center; gap: 8px; max-width: 260px;
+  display: flex; align-items: center; gap: 8px; max-width: 340px;
   border: 1px solid var(--green-line); background: var(--green-2); color: var(--cream);
   border-radius: 12px; padding: 9px 14px; font-size: 14px; font-weight: 600;
 }
-.account-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-btn { padding-left: 6px; }
+.account-btn > span:not(.avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- profile photo ---------- */
+.avatar { border-radius: 50%; object-fit: cover; flex: none; display: block; background: var(--cream-2); }
+.avatar-initials { display: inline-flex; align-items: center; justify-content: center; background: var(--gold); color: var(--green); font-weight: 700; letter-spacing: .02em; }
+.avatar-row { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; }
+.avatar-row.busy { opacity: .45; pointer-events: none; }
+.avatar-edit { position: relative; flex: none; width: 72px; height: 72px; }
+/* trash badge on the circle's edge at the 2 o'clock position */
+.avatar-remove {
+  position: absolute; left: calc(50% + 50% * 0.866 - 13px); top: calc(50% - 50% * 0.5 - 13px);
+  width: 26px; height: 26px; padding: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #fff; color: var(--ink-soft); border: 1px solid #CFC6AE; box-shadow: 0 1px 3px rgba(0,0,0,.18);
+}
+.avatar-remove:hover, .avatar-remove:focus-visible { color: var(--danger); border-color: var(--danger); background: #FBE3DF; }
+.avatar-row label.btn { cursor: pointer; }
 .menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 200px;
   background: var(--cream); color: var(--ink); border-radius: 12px; padding: 6px;
