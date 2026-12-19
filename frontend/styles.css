@@ -229,6 +229,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 .chip[aria-pressed="true"] { background: var(--gold); border-color: var(--gold); color: var(--green); font-weight: 700; }
 .chip:hover:not([aria-pressed="true"]) { background: var(--green-2); }
 
+.list-foot { display: flex; justify-content: center; margin: 28px 0 0; }
 .gift-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; }
 .gift {
   background: var(--cream); color: var(--ink); border-radius: var(--radius); overflow: hidden;

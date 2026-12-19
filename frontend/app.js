@@ -942,7 +942,8 @@ function renderList(view) {
     </div>
     ${items.length
     ? `<div class="gift-grid">${items.map(owner ? ownerCard : buyerCard).join('')}</div>`
-    : `<p class="empty">${owner ? 'No gifts yet.' : filter === 'all' ? 'No gifts on this list yet.' : 'Nothing here.'}</p>`}`;
+    : `<p class="empty">${owner ? 'No gifts yet.' : filter === 'all' ? 'No gifts on this list yet.' : 'Nothing here.'}</p>`}
+    ${owner && items.length ? `<div class="list-foot"><button type="button" class="btn btn-gold" data-add>${ICON.plus}Add gift</button></div>` : ''}`;
 
   bindList(view);
 }
@@ -963,10 +964,11 @@ function bindList(view) {
   const item = (id) => view.items.find((i) => i.id === id);
 
   $main.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.filter; renderList(view); }));
-  $main.querySelector('#add')?.addEventListener('click', async () => {
+  // The Add gift button at the top, and the one under the gifts.
+  $main.querySelectorAll('#add, [data-add]').forEach((b) => b.addEventListener('click', async () => {
     const next = await itemDialog(list.id);
     if (next) renderList(next);
-  });
+  }));
   $main.querySelector('#share')?.addEventListener('click', async function share() {
     const r = await shareDialog(list);
     if (r !== 'new') return;
