@@ -211,7 +211,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 .gift.dim { opacity: 0.72; }
 .gift-art { height: 150px; position: relative; display: flex; align-items: center; justify-content: center; }
 .gift-art svg { width: 44px; height: 44px; stroke: var(--cream); }
-.gift-art img { width: 100%; height: 100%; object-fit: cover; background: #fff; }
+.gift-art:has(img) { background: #fff !important; }
+.gift-art img { width: 100%; height: 100%; object-fit: contain; padding: 10px; box-sizing: border-box; background: #fff; }
 .flag {
   position: absolute; top: 12px; left: 12px; background: var(--gold); color: var(--green);
   font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 5px 10px; border-radius: 6px;
