@@ -73,6 +73,7 @@ export function createAuth({ region, userPoolClientId }) {
       case 'LimitExceededException':
       case 'TooManyRequestsException':
       case 'TooManyFailedAttemptsException': return 'Too many attempts. Wait a few minutes and try again.';
+      case 'AliasExistsException': return 'Another Wishfolio account already uses that email address';
       case 'CodeDeliveryFailureException': return "We couldn't send the code to that address. Check it and try again.";
       default: return message || 'Something went wrong. Please try again.';
     }
@@ -81,6 +82,7 @@ export function createAuth({ region, userPoolClientId }) {
   function signedIn(result) {
     save({
       idToken: result.IdToken,
+      accessToken: result.AccessToken,
       refreshToken: result.RefreshToken ?? tokens?.refreshToken,
       expiresAt: Date.now() + (result.ExpiresIn ?? 3600) * 1000,
     });
@@ -101,7 +103,12 @@ export function createAuth({ region, userPoolClientId }) {
     if (!tokens?.refreshToken) return null;
     refreshing ??= call('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', ClientId: clientId, AuthParameters: { REFRESH_TOKEN: tokens.refreshToken } })
       .then((res) => {
-        save({ ...tokens, idToken: res.AuthenticationResult.IdToken, expiresAt: Date.now() + (res.AuthenticationResult.ExpiresIn ?? 3600) * 1000 });
+        save({
+          ...tokens,
+          idToken: res.AuthenticationResult.IdToken,
+          accessToken: res.AuthenticationResult.AccessToken ?? tokens.accessToken,
+          expiresAt: Date.now() + (res.AuthenticationResult.ExpiresIn ?? 3600) * 1000,
+        });
       })
       .catch((err) => {
         if (err.code === 'NotAuthorizedException') { save(null); emit('SIGNED_OUT'); } else throw err;
@@ -109,6 +116,15 @@ export function createAuth({ region, userPoolClientId }) {
       .finally(() => { refreshing = null; });
     await refreshing;
     return sessionFrom(tokens);
+  }
+
+  // Cognito's own account calls (changing the email) take the access token. Devices signed in
+  // before it was kept get one from a refresh.
+  async function accessToken() {
+    if (!tokens) throw new Error('Please sign in again');
+    if (!tokens.accessToken || tokens.expiresAt - Date.now() < 5 * 60 * 1000) await refresh();
+    if (!tokens?.accessToken) throw new Error('Please sign in again');
+    return tokens.accessToken;
   }
 
   // Signing in or out in another tab updates this one too.
@@ -190,6 +206,29 @@ export function createAuth({ region, userPoolClientId }) {
     },
 
     cancel() { pending = null; },
+
+    // Email change: Cognito emails a code to the new address; the current one keeps working
+    // until the code is entered. The account (and everything in it) stays the same.
+    async startEmailChange(rawEmail) {
+      const email = String(rawEmail ?? '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address');
+      try {
+        await call('UpdateUserAttributes', { AccessToken: await accessToken(), UserAttributes: [{ Name: 'email', Value: email }] });
+      } catch (err) {
+        if (err.code === 'AliasExistsException') throw new Error('Another Wishfolio account already uses that email address');
+        throw err;
+      }
+      return email;
+    },
+    async resendEmailChangeCode() {
+      await call('GetUserAttributeVerificationCode', { AccessToken: await accessToken(), AttributeName: 'email' });
+    },
+    async confirmEmailChange(rawCode) {
+      const code = String(rawCode ?? '').replace(/\D/g, '');
+      if (code.length < 6) throw new Error('Enter the 6-digit code from the email');
+      await call('VerifyUserAttribute', { AccessToken: await accessToken(), AttributeName: 'email', Code: code });
+      await refresh(); // a new ID token with the new email
+    },
 
     async signOut() {
       const t = tokens;

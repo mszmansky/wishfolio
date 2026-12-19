@@ -35,6 +35,7 @@ const ICON = {
   more: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   chevron: '<svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   trash: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  pencil: '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   trashBtn: '<svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path d="M2.5 4h11M6.5 4V2.75c0-.4.3-.75.75-.75h1.5c.4 0 .75.35.75.75V4M4 4l.6 9.1c.05.5.45.9 1 .9h4.8c.55 0 .95-.4 1-.9L12 4M6.75 6.75v4.5M9.25 6.75v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   share: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
 };
@@ -660,7 +661,23 @@ function settingsDialog() {
     <div class="avatar-row" data-avatar-row>${photoRow(p)}</div>
     <form novalidate>
       <div class="field"><label for="p-name">Name</label><input id="p-name" name="name" maxlength="80" required value="${esc(p.name)}" autofocus></div>
-      <div class="field"><label for="p-email">Email</label><input id="p-email" value="${esc(p.email)}" readonly></div>
+      <div class="field">
+        <label for="p-email">Email</label>
+        <div class="copy-row"><input id="p-email" value="${esc(p.email)}" readonly>
+          <button type="button" class="btn btn-line icon-only" data-email-change title="Change email" aria-label="Change email" aria-expanded="false">${ICON.pencil}</button></div>
+      </div>
+      <div class="email-change" data-email-box hidden>
+        <div data-email-step="new">
+          <div class="field"><label for="p-new-email">New email</label>
+            <div class="copy-row"><input id="p-new-email" type="email" autocomplete="email" inputmode="email"><button type="button" class="btn btn-dark" data-send-email-code>Send code</button></div></div>
+        </div>
+        <div data-email-step="code" hidden>
+          <div class="field"><label for="p-email-code">Code sent to <span data-new-email></span></label>
+            <div class="copy-row"><input id="p-email-code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="8"><button type="button" class="btn btn-dark" data-confirm-email>Confirm</button></div></div>
+          <div class="auth-links"><button type="button" class="linkish" data-resend-email-code>Send a new code</button><button type="button" class="linkish" data-other-email>Use a different email</button></div>
+        </div>
+        <p class="form-error" data-email-error hidden></p>
+      </div>
       <datalist id="detail-labels">${DETAIL_LABELS.map((o) => `<option value="${o}">`).join('')}</datalist>
       <fieldset class="details-edit">
         <legend>Details</legend>
@@ -680,6 +697,41 @@ function settingsDialog() {
     toast('Saved');
     if (location.pathname.startsWith('/list/')) render();
   }, (d) => {
+    // Changing the sign-in email (Cognito sends a code to the new address).
+    const box = d.querySelector('[data-email-box]');
+    const toggle = d.querySelector('[data-email-change]');
+    const step = (name) => box.querySelectorAll('[data-email-step]').forEach((x) => { x.hidden = x.dataset.emailStep !== name; });
+    const emailError = (msg) => { const e = box.querySelector('[data-email-error]'); e.textContent = msg ?? ''; e.hidden = !msg; };
+    const busy = async (btn, fn) => { btn.disabled = true; emailError(); try { await fn(); } catch (err) { emailError(err.message); } finally { btn.disabled = false; } };
+    toggle.addEventListener('click', () => {
+      box.hidden = !box.hidden;
+      toggle.setAttribute('aria-expanded', String(!box.hidden));
+      if (!box.hidden) { step('new'); emailError(); box.querySelector('#p-new-email').focus(); }
+    });
+    box.querySelector('[data-send-email-code]').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const email = await auth.startEmailChange(box.querySelector('#p-new-email').value);
+      box.querySelector('[data-new-email]').textContent = email;
+      step('code');
+      box.querySelector('#p-email-code').focus();
+    }));
+    box.querySelector('[data-resend-email-code]').addEventListener('click', (e) => busy(e.currentTarget, async () => { await auth.resendEmailChangeCode(); toast('New code sent'); }));
+    box.querySelector('[data-other-email]').addEventListener('click', () => { step('new'); emailError(); box.querySelector('#p-new-email').focus(); });
+    box.querySelector('[data-confirm-email]').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      await auth.confirmEmailChange(box.querySelector('#p-email-code').value);
+      await loadMe(); // the server follows the new address onto your profile and lists
+      d.querySelector('#p-email').value = me.profile.email;
+      box.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+      renderNav();
+      toast('Email changed');
+    }));
+    // Enter in these boxes acts on their own button, not the dialog's Save.
+    box.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      (e.target.id === 'p-new-email' ? box.querySelector('[data-send-email-code]') : e.target.id === 'p-email-code' ? box.querySelector('[data-confirm-email]') : null)?.click();
+    });
+
     const rows = d.querySelector('[data-detail-rows]');
     d.querySelector('[data-add-detail]').addEventListener('click', () => {
       rows.insertAdjacentHTML('beforeend', detailRow({}));

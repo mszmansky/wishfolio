@@ -319,7 +319,22 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
 
   const handlers = {
     async getMe(user) {
-      const profile = await profileOf(user);
+      let profile = await profileOf(user);
+      // After a confirmed email change the sign-in token carries the new address; bring the
+      // profile and the owner entries on this person's lists up to date.
+      if (profile?.email && profile.email !== user.email) {
+        profile = { ...profile, email: user.email, updatedAt: iso() };
+        await repo.put(profile);
+        for (const l of await repo.query(userPk(user.sub), 'LIST#')) {
+          const meta = await repo.get(listPk(l.listId), 'META');
+          if (meta && (meta.owners ?? []).some((o) => o.sub === user.sub)) {
+            meta.owners = meta.owners.map((o) => (o.sub === user.sub ? { ...o, email: user.email } : o));
+            await repo.put(meta);
+          }
+          const member = await repo.get(listPk(l.listId), `MEMBER#${user.sub}`);
+          if (member) await repo.put({ ...member, email: user.email });
+        }
+      }
       // Co-owner invitations waiting for this email address become lists right away.
       const invites = await repo.query(emailPk(user.email), 'OWNINV#');
       for (const inv of invites) {

@@ -393,3 +393,19 @@ test('an unbought gift can be moved to another of the owner\'s lists', async () 
   assert.equal((await w.alex('POST', `/lists/${w.listId}/items/${w.plates}/move`, { toListId: alexList.id })).status, 403);
   assert.equal((await w.sarah('POST', `/lists/${w.listId}/items/${w.mixer}/move`, { toListId: birthday.id })).status, 404);
 });
+
+test('changing the sign-in email keeps the lists and updates the owner email on them', async () => {
+  const w = await wedding();
+  await w.sarah('POST', `/lists/${w.listId}/owners`, { email: 'tom@example.com' });
+  const tom = w.as('tom', 'tom@example.com');
+  await tom('GET', '/me');
+  // Same Cognito account (sub), new email in the token.
+  const sarahNew = w.as('sarah', 'sarah@pobox.com');
+  const me = (await sarahNew('GET', '/me')).body;
+  assert.equal(me.profile.email, 'sarah@pobox.com');
+  assert.deepEqual(me.lists.map((l) => l.id).sort(), [w.listId].sort());
+  const owners = (await tom('GET', `/lists/${w.listId}`)).body.list.owners;
+  assert.deepEqual(owners.map((o) => o.email).sort(), ['sarah@pobox.com', 'tom@example.com']);
+  assert.equal((await w.repo.get(`LIST#${w.listId}`, 'MEMBER#sarah')).email, 'sarah@pobox.com');
+  assert.equal((await sarahNew('GET', `/lists/${w.listId}`)).body.role, 'owner');
+});

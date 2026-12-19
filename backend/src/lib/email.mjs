@@ -26,6 +26,16 @@ const button = (href, label) => `<p style="margin:6px 0 18px"><a href="${esc(hre
  */
 export function buildCognitoMessage(triggerSource, { codeParameter = '{####}' } = {}) {
   const code = `<p style="margin:0 0 14px"><span style="display:inline-block;font:700 28px/1.2 'Courier New',Courier,monospace;letter-spacing:6px;background:#fff;border:1px solid #EAE3D2;border-radius:10px;padding:10px 16px">${codeParameter}</span></p>`;
+  if (triggerSource === 'CustomMessage_UpdateUserAttribute' || triggerSource === 'CustomMessage_VerifyUserAttribute') {
+    return {
+      subject: `Confirm your new ${APP} email`,
+      html: layout({
+        heading: 'Confirm your new email',
+        inner: p(`Enter this code in ${APP} to make this your sign-in email:`) + code + p('Until you do, keep signing in with your current address.'),
+        footer: "If you didn't ask to change your email, you can ignore this email.",
+      }),
+    };
+  }
   const subject = `Your ${APP} code`;
   const intro = triggerSource === 'CustomMessage_SignUp' || triggerSource === 'CustomMessage_ResendCode'
     ? `Welcome to ${APP}! Enter this code to finish signing in:`

@@ -10,6 +10,7 @@ Gift lists you can share, where the people a list is for never see what's been r
 - **The surprise rule.** A list's owners never receive reservation data. The API builds the owner's view field by field from the list and its gifts only (`ownerView` in `backend/src/lib/views.mjs`), so nothing about reservations reaches an owner's browser, not even in developer tools. Unit tests check every owner response for it.
 - **Co-owners.** An owner can add co-owners by email (for a couple's registry). They get an email and the list appears when they next sign in. Co-owners can't see reservations either.
 - **Passwordless sign-in.** Enter your email, get a 6-digit code, done. New addresses get an account automatically. A device then stays signed in for 90 days (`StaySignedInDays` in `template.yaml`).
+- **Changing your email.** Settings → pencil next to the email: Cognito emails a code to the new address (`UpdateUserAttributes` / `VerifyUserAttribute`; the pool keeps the old address active until it's confirmed). Everything is keyed by the Cognito account ID, so lists stay put; `GET /me` carries the new address onto the profile and the owner entries of the person's lists.
 - **Help.** `frontend/help.html` explains every screen, so the screens stay free of instructions.
 
 Coming later: emailing the share link from the app.

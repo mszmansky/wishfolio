@@ -152,6 +152,8 @@ Resources:
       UsernameAttributes: [email]
       AutoVerifiedAttributes: [email]
       UsernameConfiguration: { CaseSensitive: false }
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]   # the old address keeps working until the new one is confirmed
       AdminCreateUserConfig:
         AllowAdminCreateUserOnly: false
       Policies:

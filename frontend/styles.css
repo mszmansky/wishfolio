@@ -265,6 +265,9 @@ dialog {
   border-radius: 20px; background: var(--cream); color: var(--ink); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
 }
 dialog { overflow: auto; }
+.email-change { margin: -6px 0 16px; padding: 14px; border: 1px solid #CFC6AE; border-radius: 12px; background: #fff; }
+.email-change .field { margin-bottom: 8px; }
+.email-change .code-input { font-size: 20px; letter-spacing: 6px; }
 .details-edit { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
 .details-edit legend { font-size: 14px; font-weight: 700; color: var(--ink); padding: 0; margin-bottom: 6px; }
 .detail-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 44px; gap: 8px; margin-bottom: 8px; }
