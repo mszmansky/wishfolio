@@ -50,6 +50,7 @@ flowchart LR
 |---|---|---|
 | `POST /auth/start`, `/auth/verify`, `/auth/refresh`, `/auth/signout` | anyone (no token) | sign-in; sets and clears the 90-day cookie |
 | `GET /me`, `PUT /me` | anyone signed in | profile (name) and your lists |
+| `POST /me/test-email` | anyone signed in | sends a fixed test message to `to` (default: your email), 5 an hour |
 | `POST /lists` | anyone | new list |
 | `GET /lists/:id` | owners, buyers | owner view or buyer view |
 | `PUT /lists/:id`, `DELETE /lists/:id` | owners | |
