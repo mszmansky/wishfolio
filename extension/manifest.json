@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Wishfolio",
   "short_name": "Wishfolio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Add the gift on this page to a Wishfolio list.",
   "homepage_url": "https://wishfolio.org",
   "icons": {
@@ -21,10 +21,8 @@
       "19": "icons/toolbar-19.png",
       "32": "icons/toolbar-32.png",
       "38": "icons/toolbar-38.png"
-    }
-  },
-  "background": {
-    "service_worker": "background.js"
+    },
+    "default_popup": "popup.html"
   },
   "permissions": [
     "activeTab",

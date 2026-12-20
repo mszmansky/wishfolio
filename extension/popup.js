@@ -1,8 +1,9 @@
-// Wishfolio: the toolbar button reads the gift's name, price and picture from the page you're on,
-// then opens wishfolio.org/add with them in a small window. The window is the Wishfolio website
-// itself, so it uses your normal Wishfolio sign-in; the extension never sees or stores it.
+// Wishfolio: clicking the toolbar button opens this tiny popup. It reads the gift's name, price and
+// picture from the page you're on, opens wishfolio.org/add with them in a small window, and closes.
+// The window is the Wishfolio website itself, so it uses your normal Wishfolio sign-in; the
+// extension never sees or stores it.
 const APP = 'https://wishfolio.org';
-const ext = globalThis.browser ?? globalThis.chrome;
+const ext = globalThis.browser?.tabs ? globalThis.browser : globalThis.chrome;
 
 // Runs inside the product page. Only reads it; returns plain text values.
 function readGift() {
@@ -42,13 +43,15 @@ function readGift() {
   return { url, name, price, image: image.startsWith('data:') ? '' : image, title };
 }
 
-async function addFrom(tab) {
+async function addCurrentPage() {
+  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+  if (!tab) return;
   let found = { url: tab.url ?? '', title: tab.title ?? '' };
   try {
     const [res] = await ext.scripting.executeScript({ target: { tabId: tab.id }, func: readGift });
     if (res?.result) found = res.result;
   } catch {
-    // Pages the browser won't let extensions read (its own settings pages, etc.): send just the link.
+    // Pages the browser won't let extensions read: send just the link and the tab's title.
   }
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(found)) if (v) q.set(k, String(v).slice(0, 1500));
@@ -60,4 +63,6 @@ async function addFrom(tab) {
   }
 }
 
-ext.action.onClicked.addListener((tab) => { addFrom(tab); });
+addCurrentPage().catch((err) => {
+  document.body.textContent = `Couldn't open Wishfolio: ${err?.message ?? err}`;
+}).then(() => { if (!document.body.textContent.startsWith("Couldn't")) window.close(); });
