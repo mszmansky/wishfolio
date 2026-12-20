@@ -771,9 +771,13 @@ function settingsDialog() {
       </label>`;
   return formDialog(`
     <h2 id="dialog-title">Settings</h2>
-    <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true">Profile</button></div>
-    <div class="avatar-row" data-avatar-row>${photoRow(p)}</div>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="true" data-tab="profile">Profile</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="details">Details</button>
+    </div>
+    <div class="avatar-row" data-avatar-row data-panel="profile">${photoRow(p)}</div>
     <form novalidate>
+      <div data-panel="profile">
       <div class="field"><label for="p-name">Name</label><input id="p-name" name="name" maxlength="80" required value="${esc(p.name)}" autofocus></div>
       <div class="field">
         <label for="p-email">Email</label>
@@ -792,9 +796,10 @@ function settingsDialog() {
         </div>
         <p class="form-error" data-email-error hidden></p>
       </div>
+      </div>
       <datalist id="detail-labels">${DETAIL_LABELS.map((o) => `<option value="${o}">`).join('')}</datalist>
-      <fieldset class="details-edit">
-        <legend>Details</legend>
+      <fieldset class="details-edit" data-panel="details" hidden>
+        <legend class="sr-only">Details</legend>
         <div data-detail-rows>${(p.details ?? []).map(detailRow).join('')}</div>
         <button type="button" class="btn btn-line btn-small" data-add-detail>${ICON.plus}Add detail</button>
       </fieldset>
@@ -811,6 +816,11 @@ function settingsDialog() {
     toast('Saved');
     if (location.pathname.startsWith('/list/')) render();
   }, (d) => {
+    // Profile and Details tabs; one Save covers both.
+    d.querySelectorAll('[data-tab]').forEach((tab) => tab.addEventListener('click', () => {
+      d.querySelectorAll('[data-tab]').forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+      d.querySelectorAll('[data-panel]').forEach((panel) => { panel.hidden = panel.dataset.panel !== tab.dataset.tab; });
+    }));
     // Changing the sign-in email (Cognito sends a code to the new address).
     const box = d.querySelector('[data-email-box]');
     const toggle = d.querySelector('[data-email-change]');
