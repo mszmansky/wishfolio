@@ -317,7 +317,9 @@ function listCard(l) {
   const bits = [l.occasion, longDate(l.eventDate)].filter(Boolean).join(' · ');
   const who = l.role === 'buyer' ? `For ${joinNames(l.ownerNames)}` : bits;
   return `<a class="list-card" href="/list/${esc(l.id)}" data-nav>
-    <div class="band ${l.photoUrl ? 'has-photo' : ''}" style="background:${tint(l.id)}">${l.photoUrl ? framedImg(l.photoUrl, l.photoFrame?.mode === 'fill' ? l.photoFrame : null, 'loading="lazy"') : ICON.gift}</div>
+    ${!l.photoUrl ? `<div class="band" style="background:${tint(l.id)}">${ICON.gift}</div>`
+    : l.photoFrame?.mode === 'fill' ? `<div class="band has-photo">${framedImg(l.photoUrl, l.photoFrame, 'loading="lazy"')}</div>`
+      : `<div class="band whole-photo"><img src="${esc(l.photoUrl)}" alt="" loading="lazy"></div>`}
     <div class="body">
       <h3>${esc(l.title)}</h3>
       <span class="meta">${esc(who)}</span>

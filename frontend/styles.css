@@ -167,8 +167,11 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 .list-card:hover { color: var(--ink); transform: translateY(-2px); }
 .list-card .band { height: 76px; display: flex; align-items: center; justify-content: center; }
 .list-card .band.has-photo { height: 130px; position: relative; overflow: hidden; }
-/* Pinned to the band (not a flex item), so Safari crops it to fill instead of squeezing it. */
-.list-card .band img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
+/* Whole photo: the card shows all of it, in its own shape (very tall photos are capped). */
+.list-card .band.whole-photo { height: auto; display: block; background: var(--green-2); }
+.list-card .band.whole-photo img { position: static; display: block; width: 100%; height: auto; max-height: 240px; object-fit: contain; }
+/* Fill banner: pinned to the band (not a flex item), so Safari crops it to fill instead of squeezing it. */
+.list-card .band.has-photo img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
 .list-card .band svg { width: 34px; height: 34px; stroke: var(--cream); }
 .list-card .body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 4px; }
 .list-card h3 { font: 600 21px/1.2 var(--serif); margin: 0; }
