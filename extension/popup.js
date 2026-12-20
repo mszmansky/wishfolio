@@ -88,10 +88,22 @@ async function addCurrentPage() {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(found)) if (v) q.set(k, String(v).slice(0, 1500));
   const url = `${APP}/add?${q}`;
+  // Reuse a Wishfolio window that's already open, and bring it to the front either way.
+  let win = null;
   try {
-    await ext.windows.create({ url, type: 'popup', width: 520, height: 760 });
+    const [open] = await ext.tabs.query({ url: `${APP}/add*` });
+    if (open) {
+      await ext.tabs.update(open.id, { url, active: true });
+      win = { id: open.windowId };
+    } else {
+      win = await ext.windows.create({ url, type: 'popup', width: 520, height: 760, focused: true });
+    }
+    await ext.windows.update(win.id, { focused: true });
+    // Safari can hand focus back to the page's window as this popup closes, so ask once more.
+    await new Promise((r) => setTimeout(r, 250));
+    await ext.windows.update(win.id, { focused: true });
   } catch {
-    await ext.tabs.create({ url, index: tab.index + 1 });
+    if (!win) await ext.tabs.create({ url, index: tab.index + 1 });
   }
 }
 
