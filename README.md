@@ -71,6 +71,13 @@ flowchart LR
 | `POST /lists/:id/draw`, `DELETE /lists/:id/draw` | organizer | draw names (`{ redraw: true }` to draw again) and email everyone; undo the draw |
 | `POST /link-details` | anyone | name, price and picture read from a product link |
 
+### Browser extension
+
+`extension/` is a Manifest V3 web extension (Safari first; Chrome and Edge load it as is). Its toolbar
+button reads the product's name, price and picture from the current page and opens
+`/add?url=&name=&price=&image=&title=` on the site in a small window, where you pick the list. The
+window is the site itself, so the extension needs no sign-in of its own. See `extension/README.md`.
+
 ### Secret Santa
 
 A Secret Santa is a list with `kind: 'santa'` (code in `backend/src/lib/santa.mjs`). The draw matches the

@@ -1465,6 +1465,99 @@ async function loadList(id) {
   }
 }
 
+// ---------- Add a gift from the browser extension ----------
+// The Wishfolio extension opens /add?url=…&name=…&price=…&image=…&title=… with what it read from the
+// product page. Blank fields are filled from the link the same way pasting a link does.
+async function renderAdd() {
+  const q = new URLSearchParams(location.search);
+  const lists = (me.lists ?? []).filter((l) => l.role === 'owner' && l.kind !== 'santa');
+  if (!lists.length) {
+    $main.innerHTML = `<section class="auth-card"><h1>Add to Wishfolio</h1><p class="sub">You don't have a list yet.</p>
+      <a href="/" data-nav class="btn btn-dark">Go to my lists</a></section>`;
+    return;
+  }
+  let lastList = null;
+  try { lastList = localStorage.getItem('wishfolio.addList'); } catch { /* storage off */ }
+  const chosen = lists.some((l) => l.id === lastList) ? lastList : lists[0].id;
+  const v = { url: q.get('url') ?? '', name: q.get('name') ?? '', price: q.get('price') ?? '', imageUrl: q.get('image') ?? '' };
+  $main.innerHTML = `
+    <section class="add-page">
+      <h1>Add to Wishfolio</h1>
+      <form id="add-form" novalidate>
+        <div class="add-top">
+          <div class="add-pic">${v.imageUrl ? `<img src="${esc(v.imageUrl)}" alt="">` : ICON.gift}</div>
+          <div class="add-main">
+            <div class="field"><label for="a-list">List</label>
+              <select id="a-list" name="list">${lists.map((l) => `<option value="${esc(l.id)}" ${l.id === chosen ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select></div>
+            <div class="field"><label for="g-name">Gift</label><input id="g-name" name="name" maxlength="200" value="${esc(v.name)}"></div>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="g-price">Price</label><input id="g-price" name="price" inputmode="decimal" placeholder="$" value="${esc(v.price)}"></div>
+          <div class="field"><label for="g-qty">How many</label><input id="g-qty" name="qty" type="number" min="1" max="99" value="1"></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="g-pri">Priority</label>
+            <select id="g-pri" name="priority"><option value="high">Most wanted</option><option value="normal" selected>Normal</option><option value="low">Nice to have</option></select></div>
+          <div class="field"><label for="g-cat">Category</label><input id="g-cat" name="category" maxlength="40" list="gift-categories"></div>
+        </div>
+        <datalist id="gift-categories">${categoryOptions().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+        <div class="field"><label for="g-notes">Notes (size, color, model…)</label><textarea id="g-notes" name="notes" maxlength="1000"></textarea></div>
+        <div class="field"><label for="g-url">Link</label><input id="g-url" name="url" type="url" inputmode="url" value="${esc(v.url)}"></div>
+        <div class="field"><label for="g-img">Picture link</label><input id="g-img" name="imageUrl" type="url" inputmode="url" value="${esc(v.imageUrl)}"></div>
+        <p class="form-error" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="add-close">Cancel</button>
+          <button type="submit" class="btn btn-gold">Add gift</button>
+        </div>
+      </form>
+    </section>`;
+  const form = $main.querySelector('#add-form');
+  const pic = $main.querySelector('.add-pic');
+  const showPic = (src) => { pic.innerHTML = src ? `<img src="${esc(src)}" alt="">` : ICON.gift; };
+  form.imageUrl.addEventListener('change', () => showPic(form.imageUrl.value.trim()));
+  $main.querySelector('#add-close').addEventListener('click', closeAddWindow);
+
+  // Fill what the extension couldn't read from the page, like pasting a link does.
+  const blanks = ['name', 'price', 'imageUrl'].filter((k) => !form[k].value.trim());
+  if (v.url && blanks.length) {
+    for (const k of blanks) form[k].placeholder = 'Looking it up…';
+    try {
+      const found = await api('POST', '/link-details', { url: v.url });
+      for (const k of blanks) if (!form[k].value.trim() && found[k] != null) form[k].value = String(found[k]);
+    } catch { /* leave them for typing */ }
+    for (const k of blanks) form[k].placeholder = k === 'price' ? '$' : '';
+    if (!form.name.value.trim() && q.get('title')) form.name.value = q.get('title');
+    showPic(form.imageUrl.value.trim());
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    const errorEl = form.querySelector('.form-error');
+    btn.disabled = true; errorEl.hidden = true;
+    const { list: listId, ...gift } = Object.fromEntries(new FormData(form));
+    try {
+      await api('POST', `/lists/${listId}/items`, gift);
+      try { localStorage.setItem('wishfolio.addList', listId); } catch { /* storage off */ }
+      const title = lists.find((l) => l.id === listId)?.title ?? '';
+      $main.innerHTML = `<section class="auth-card add-done">
+          <h1>Added</h1><p class="sub">${esc(form.name.value || 'The gift')} is on ${esc(title)}.</p>
+          <div class="actions"><a href="/list/${esc(listId)}" data-nav class="btn btn-ghost">Open the list</a>
+          <button type="button" class="btn btn-gold" id="add-close">Close</button></div></section>`;
+      $main.querySelector('#add-close').addEventListener('click', closeAddWindow);
+    } catch (err) {
+      errorEl.textContent = err.message; errorEl.hidden = false; btn.disabled = false;
+    }
+  });
+}
+
+function closeAddWindow() {
+  window.close();
+  // A window the browser won't let a page close: go to My lists instead.
+  setTimeout(() => navigate('/', { replace: true }), 300);
+}
+
 // ---------- routing ----------
 async function loadMe() {
   me = await api('GET', '/me');
@@ -1478,7 +1571,7 @@ async function render() {
   if (!session) {
     if (join) { sessionStorage.setItem('wishfolio.returnTo', path); return renderSignIn({ joining: true }); }
     if (path === '/signin') return renderSignIn();
-    if (path !== '/') { sessionStorage.setItem('wishfolio.returnTo', path); return renderSignIn(); }
+    if (path !== '/') { sessionStorage.setItem('wishfolio.returnTo', path + location.search); return renderSignIn(); }
     return renderWelcome();
   }
   if (!me) {
@@ -1501,6 +1594,7 @@ async function render() {
       return;
     }
   }
+  if (path === '/add') { listCache = null; return renderAdd(); }
   const listMatch = /^\/list\/([a-z0-9]+)$/.exec(path);
   if (listMatch) {
     if (listCache?.list.id !== listMatch[1]) { filter = 'all'; selecting = false; selected.clear(); $main.innerHTML = '<p class="loading">Loading…</p>'; }

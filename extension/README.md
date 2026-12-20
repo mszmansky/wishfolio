@@ -1,0 +1,26 @@
+# Wishfolio browser extension
+
+A toolbar button that adds the gift on the current page to a Wishfolio list.
+
+Clicking it reads the product's name, price and picture from the page (structured product data,
+Amazon's page parts, or the shop's share tags), then opens `https://wishfolio.org/add` in a small
+window with those filled in. You pick the list and press **Add gift**. Anything the page didn't
+give is looked up from the link, like pasting a link in Wishfolio.
+
+The window is the Wishfolio website, so it uses your normal Wishfolio sign-in. The extension only
+asks for `activeTab` (it can read the page you're on only when you click the button) and
+`scripting`; it stores nothing.
+
+## Safari (Mac)
+
+Safari extensions ship inside a small Mac app. Convert this folder with Xcode's tool:
+
+```bash
+xcrun safari-web-extension-converter extension --project-location safari --app-name Wishfolio --bundle-identifier org.wishfolio.extension --macos-only --no-open --copy-resources
+```
+
+Then build and run the `Wishfolio` scheme in Xcode, and turn the extension on in Safari's settings.
+
+## Chrome, Edge, Brave
+
+Open the extensions page, turn on developer mode, choose **Load unpacked** and pick this folder.
