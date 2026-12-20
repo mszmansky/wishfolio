@@ -54,6 +54,7 @@ flowchart LR
 | `GET /lists/:id` | owners, buyers | owner view or buyer view |
 | `PUT /lists/:id`, `DELETE /lists/:id` | owners | |
 | `POST /lists/:id/items`, `PUT`/`DELETE /lists/:id/items/:itemId` | owners | gifts |
+| `POST /lists/:id/items-bulk` | owners | several gifts at once: `update` (only the fields sent), `remove`, or `move` |
 | `POST /lists/:id/items/:itemId/move` | owners (of both lists) | carry a gift over to another list (fresh copy, no reservations; the old list loses it as if removed) |
 | `PUT`/`DELETE /lists/:id/items/:itemId/reservation` | buyers | reserve (`qty`, `status`: reserved or purchased), release |
 | `POST /lists/:id/owners`, `DELETE /lists/:id/owners/:subOrEmail` | owners | co-owners |

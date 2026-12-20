@@ -17,6 +17,8 @@ const $toast = document.getElementById('toast');
 let me = null; // { profile, lists } once signed in
 let listCache = null; // the list page's last API response
 let filter = 'all';
+let selecting = false;          // choosing gifts for a bulk change (owners)
+const selected = new Set();     // ids of the chosen gifts
 
 // ---------- helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,6 +38,7 @@ const ICON = {
   more: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   chevron: '<svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   trash: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   pencil: '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   trashBtn: '<svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path d="M2.5 4h11M6.5 4V2.75c0-.4.3-.75.75-.75h1.5c.4 0 .75.35.75.75V4M4 4l.6 9.1c.05.5.45.9 1 .9h4.8c.55 0 .95-.4 1-.9L12 4M6.75 6.75v4.5M9.25 6.75v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   shareDots: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>',
@@ -519,7 +522,7 @@ function categoryOptions() {
 
 // Gifts under a heading per category (A to Z, uncategorized last as "Other"). With no
 // categories on the list, just the gifts.
-function groupedGifts(items, card) {
+function groupedGifts(items, card, listId) {
   if (!items.some((i) => i.category)) return `<div class="gift-grid">${items.map(card).join('')}</div>`;
   const groups = new Map();
   for (const it of items) {
@@ -529,10 +532,25 @@ function groupedGifts(items, card) {
     groups.get(k).push(it);
   }
   const names = [...groups.keys()].sort((a, b) => (!a) - (!b) || a.localeCompare(b));
-  return names.map((n) => `<section class="cat-group">
-    <h2 class="cat-head">${esc(n || 'Other')}<span>${groups.get(n).length}</span></h2>
-    <div class="gift-grid">${groups.get(n).map(card).join('')}</div>
-  </section>`).join('');
+  const closed = collapsedGroups(listId);
+  return names.map((n) => {
+    const key = n.toLowerCase();
+    const open = !closed.includes(key);
+    return `<section class="cat-group">
+    <h2 class="cat-head"><button type="button" class="cat-toggle" data-cat="${esc(key)}" aria-expanded="${open}">${ICON.chevron}<span>${esc(n || 'Other')}</span><small>${groups.get(n).length}</small></button></h2>
+    <div class="gift-grid" ${open ? '' : 'hidden'}>${groups.get(n).map(card).join('')}</div>
+  </section>`;
+  }).join('');
+}
+
+// Which category sections are collapsed on a list: remembered by this browser.
+function collapsedGroups(listId) {
+  try { return JSON.parse(localStorage.getItem(`wishfolio.collapsed.${listId}`)) ?? []; } catch { return []; }
+}
+function setCollapsed(listId, key, closed) {
+  const list = collapsedGroups(listId).filter((k) => k !== key);
+  if (closed) list.push(key);
+  try { localStorage.setItem(`wishfolio.collapsed.${listId}`, JSON.stringify(list)); } catch { /* private mode */ }
 }
 
 function itemDialog(listId, existing) {
@@ -608,7 +626,9 @@ function fillFromLink(d, startUrl) {
 }
 
 // Pick another of your lists to carry a gift over to.
-async function moveDialog(listId, item) {
+async function moveDialog(listId, itemOrItems) {
+  const items = Array.isArray(itemOrItems) ? itemOrItems : [itemOrItems];
+  const item = items[0];
   if (!me) await loadMe();
   const others = me.lists.filter((l) => l.role === 'owner' && l.id !== listId);
   if (!others.length) {
@@ -618,7 +638,7 @@ async function moveDialog(listId, item) {
       <div class="actions"><button type="button" class="btn btn-dark" data-close autofocus>OK</button></div>`);
   }
   return openDialog(`
-    <h2 id="dialog-title">Move "${esc(item.name)}"</h2>
+    <h2 id="dialog-title">${items.length === 1 ? `Move "${esc(item.name)}"` : `Move ${items.length} gifts`}</h2>
     <div class="pick-list" role="radiogroup" aria-label="Move to">
       ${others.map((l, i) => `<label class="pick"><input type="radio" name="to" value="${esc(l.id)}" ${i === 0 ? 'checked' : ''}>
         <span><b>${esc(l.title)}</b>${[l.occasion, longDate(l.eventDate)].filter(Boolean).length ? `<small>${esc([l.occasion, longDate(l.eventDate)].filter(Boolean).join(' · '))}</small>` : ''}</span></label>`).join('')}
@@ -632,9 +652,47 @@ async function moveDialog(listId, item) {
       const to = d.querySelector('input[name=to]:checked')?.value;
       const errorEl = d.querySelector('.form-error');
       e.currentTarget.disabled = true;
-      try { close(await api('POST', `/lists/${listId}/items/${item.id}/move`, { toListId: to })); }
+      try {
+        close(items.length === 1
+          ? await api('POST', `/lists/${listId}/items/${item.id}/move`, { toListId: to })
+          : await api('POST', `/lists/${listId}/items-bulk`, { ids: items.map((i) => i.id), action: 'move', toListId: to }));
+      }
       catch (err) { errorEl.textContent = err.message; errorEl.hidden = false; e.currentTarget.disabled = false; }
     });
+  });
+}
+
+// Change some fields on all the selected gifts: tick a field to change it (left empty, it's cleared).
+function bulkEditDialog(listId, ids) {
+  const row = (key, label, control) => `<div class="bulk-row">
+      <label class="bulk-check"><input type="checkbox" data-use="${key}"> ${label}</label>
+      <div class="bulk-control">${control}</div>
+    </div>`;
+  return formDialog(`
+    <h2 id="dialog-title">Edit ${ids.length} ${ids.length === 1 ? 'gift' : 'gifts'}</h2>
+    <form novalidate>
+      <datalist id="gift-categories">${categoryOptions().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+      ${row('category', 'Category', '<input name="category" maxlength="40" list="gift-categories" aria-label="Category" disabled>')}
+      ${row('priority', 'Priority', `<select name="priority" aria-label="Priority" disabled>
+          <option value="high">Most wanted</option><option value="normal" selected>Normal</option><option value="low">Nice to have</option></select>`)}
+      ${row('qty', 'How many', '<input name="qty" type="number" min="1" max="99" value="1" aria-label="How many" disabled>')}
+      ${row('notes', 'Notes', '<textarea name="notes" maxlength="1000" aria-label="Notes" disabled></textarea>')}
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="submit" class="btn btn-dark">Save</button>
+      </div>
+    </form>`, async (v, d) => {
+    const set = {};
+    d.querySelectorAll('[data-use]:checked').forEach((c) => { set[c.dataset.use] = v[c.dataset.use] ?? ''; });
+    if (!Object.keys(set).length) throw new Error('Tick at least one thing to change');
+    return api('POST', `/lists/${listId}/items-bulk`, { ids, action: 'update', set });
+  }, (d) => {
+    d.querySelectorAll('[data-use]').forEach((c) => c.addEventListener('change', () => {
+      const control = c.closest('.bulk-row').querySelector('input:not([type=checkbox]), select, textarea');
+      control.disabled = !c.checked;
+      if (c.checked) control.focus();
+    }));
   });
 }
 
@@ -878,6 +936,14 @@ function giftHead(item) {
 }
 
 function ownerCard(item) {
+  if (selecting) {
+    const on = selected.has(item.id);
+    return `<article class="gift selectable ${on ? 'is-selected' : ''}" data-pick="${esc(item.id)}" role="checkbox" aria-checked="${on}" tabindex="0" aria-label="${esc(item.name)}">
+    <span class="pick-box" aria-hidden="true">${on ? ICON.check : ''}</span>
+    ${art(item)}
+    <div class="gift-body">${giftHead(item)}</div>
+  </article>`;
+  }
   return `<article class="gift">
     ${art(item)}
     <div class="gift-body">
@@ -971,7 +1037,8 @@ function renderList(view) {
     ${ownerDetailsHtml(list)}
     <div class="toolbar">
       ${owner
-    ? `<div class="hero-actions"><button type="button" class="btn btn-gold" id="add">${ICON.plus}Add gift</button></div>`
+    ? `<div class="hero-actions"><button type="button" class="btn btn-gold" id="add">${ICON.plus}Add gift</button>
+         ${items.length ? `<button type="button" class="btn btn-ghost" id="select" aria-pressed="${selecting}">${selecting ? 'Done' : 'Select'}</button>` : ''}</div>`
     : `<div class="chips" role="group" aria-label="Show">${chip('all', 'All gifts')}${chip('open', 'Available')}${chip('mine', 'Reserved by me')}</div>`}
       <div class="toolbar-end">
       ${owner ? `<button type="button" class="icon-btn" id="share" title="Share" aria-label="Share">${ICON.shareDots}</button>` : ''}
@@ -987,9 +1054,19 @@ function renderList(view) {
       </div>
     </div>
     ${items.length
-    ? groupedGifts(items, owner ? ownerCard : buyerCard)
+    ? groupedGifts(items, owner ? ownerCard : buyerCard, list.id)
     : `<p class="empty">${owner ? 'No gifts yet.' : filter === 'all' ? 'No gifts on this list yet.' : 'Nothing here.'}</p>`}
-    ${owner && items.length ? `<div class="list-foot"><button type="button" class="btn btn-gold" data-add>${ICON.plus}Add gift</button></div>` : ''}`;
+    ${owner && items.length && !selecting ? `<div class="list-foot"><button type="button" class="btn btn-gold" data-add>${ICON.plus}Add gift</button></div>` : ''}
+    ${owner && selecting ? `<div class="bulk-bar" role="region" aria-label="Selected gifts">
+      <span class="bulk-count" aria-live="polite">${selected.size} selected</span>
+      <button type="button" class="linkish" data-bulk="all">Select all</button>
+      <button type="button" class="linkish" data-bulk="none">Clear</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-dark btn-small" data-bulk="edit" ${selected.size ? '' : 'disabled'}>Edit</button>
+      <button type="button" class="btn btn-line btn-small" data-bulk="move" ${selected.size ? '' : 'disabled'}>Move to list…</button>
+      <button type="button" class="btn btn-line icon-only del-btn" data-bulk="remove" title="Remove selected" aria-label="Remove selected" ${selected.size ? '' : 'disabled'}>${ICON.trashBtn}</button>
+      <button type="button" class="btn btn-line btn-small" data-bulk="done">Done</button>
+    </div>` : ''}`;
 
   bindList(view);
 }
@@ -1009,6 +1086,44 @@ function bindList(view) {
   };
   const item = (id) => view.items.find((i) => i.id === id);
 
+  $main.querySelectorAll('.cat-toggle').forEach((b) => b.addEventListener('click', () => {
+    const open = b.getAttribute('aria-expanded') !== 'true';
+    b.setAttribute('aria-expanded', String(open));
+    b.closest('.cat-group').querySelector('.gift-grid').hidden = !open;
+    setCollapsed(list.id, b.dataset.cat, !open);
+  }));
+  $main.querySelector('#select')?.addEventListener('click', () => { selecting = !selecting; selected.clear(); renderList(view); });
+  const togglePick = (el) => {
+    const pid = el.dataset.pick;
+    if (selected.has(pid)) selected.delete(pid); else selected.add(pid);
+    renderList(view);
+    $main.querySelector(`[data-pick="${CSS.escape(pid)}"]`)?.focus();
+  };
+  $main.querySelectorAll('[data-pick]').forEach((el) => {
+    el.addEventListener('click', (e) => { if (!e.target.closest('a')) togglePick(el); });
+    el.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); togglePick(el); } });
+  });
+  $main.querySelector('.bulk-bar')?.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-bulk]')?.dataset.bulk;
+    if (!act) return;
+    const ids = [...selected];
+    const finish = (next, message) => { selecting = false; selected.clear(); renderList(next); if (message) toast(message); };
+    if (act === 'all') { view.items.forEach((i) => selected.add(i.id)); return renderList(view); }
+    if (act === 'none') { selected.clear(); return renderList(view); }
+    if (act === 'done') { selecting = false; selected.clear(); return renderList(view); }
+    if (act === 'edit') {
+      const next = await bulkEditDialog(list.id, ids);
+      if (next) finish(next, `${next.changed} ${next.changed === 1 ? 'gift' : 'gifts'} updated`);
+    } else if (act === 'move') {
+      const next = await moveDialog(list.id, view.items.filter((i) => selected.has(i.id)));
+      if (next?.items) finish(next, `Moved to "${next.movedTo.title}"`);
+    } else if (act === 'remove') {
+      const ok = await confirmDialog({ title: `Remove ${ids.length} ${ids.length === 1 ? 'gift' : 'gifts'}?`, message: '', confirmLabel: 'Remove', danger: true });
+      if (!ok) return;
+      try { finish(await api('POST', `/lists/${list.id}/items-bulk`, { ids, action: 'remove' }), 'Gifts removed'); }
+      catch (err) { toast(err.message, { error: true }); }
+    }
+  });
   $main.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.filter; renderList(view); }));
   // The Add gift button at the top, and the one under the gifts.
   $main.querySelectorAll('#add, [data-add]').forEach((b) => b.addEventListener('click', async () => {
@@ -1141,7 +1256,7 @@ async function render() {
   }
   const listMatch = /^\/list\/([a-z0-9]+)$/.exec(path);
   if (listMatch) {
-    if (listCache?.list.id !== listMatch[1]) { filter = 'all'; $main.innerHTML = '<p class="loading">Loading…</p>'; }
+    if (listCache?.list.id !== listMatch[1]) { filter = 'all'; selecting = false; selected.clear(); $main.innerHTML = '<p class="loading">Loading…</p>'; }
     return loadList(listMatch[1]);
   }
   listCache = null;

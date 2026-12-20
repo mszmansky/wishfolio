@@ -421,3 +421,31 @@ test('gifts carry an optional category that buyers see too', async () => {
   await w.sarah('POST', `/lists/${w.listId}/items/${w.mixer}/move`, { toListId: birthday.id });
   assert.equal((await w.sarah('GET', `/lists/${birthday.id}`)).body.items[0].category, 'Kitchen', 'a moved gift keeps its category');
 });
+
+test('bulk: change some fields on several gifts, remove several, move several', async () => {
+  const w = await wedding();
+  let items = (await w.sarah('POST', `/lists/${w.listId}/items`, { name: 'Book', category: 'Books', notes: 'Hardcover' })).body.items;
+  const book = items.find((i) => i.name === 'Book').id;
+  const ids = [w.mixer, w.plates, book];
+  let r = await w.sarah('POST', `/lists/${w.listId}/items-bulk`, { ids, action: 'update', set: { category: 'Kitchen', priority: 'low' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.changed, 3);
+  for (const it of r.body.items) { assert.equal(it.category, 'Kitchen'); assert.equal(it.priority, 'low'); }
+  assert.equal(r.body.items.find((i) => i.id === book).notes, 'Hardcover', 'fields not sent stay as they were');
+  r = await w.sarah('POST', `/lists/${w.listId}/items-bulk`, { ids: [book], action: 'update', set: { notes: '', category: '' } });
+  assert.equal(r.body.items.find((i) => i.id === book).notes, null);
+  assert.equal(r.body.items.find((i) => i.id === book).category, null);
+  assert.equal((await w.sarah('POST', `/lists/${w.listId}/items-bulk`, { ids, action: 'update', set: {} })).status, 400);
+  assert.equal((await w.sarah('POST', `/lists/${w.listId}/items-bulk`, { ids, action: 'update', set: { priority: 'urgent' } })).status, 400);
+  assert.equal((await w.alex('POST', `/lists/${w.listId}/items-bulk`, { ids, action: 'remove' })).status, 403);
+
+  await w.alex('PUT', `/lists/${w.listId}/items/${w.mixer}/reservation`, {});
+  const birthday = (await w.sarah('POST', '/lists', { title: 'Birthday' })).body.list;
+  r = await w.sarah('POST', `/lists/${w.listId}/items-bulk`, { ids: [w.mixer, w.plates], action: 'move', toListId: birthday.id });
+  assert.equal(r.body.changed, 2);
+  assert.deepEqual(r.body.items.map((i) => i.id), [book]);
+  assert.ok(!JSON.stringify(r.body).includes('Alex'));
+  assert.equal((await w.sarah('GET', `/lists/${birthday.id}`)).body.items.length, 2);
+  r = await w.sarah('POST', `/lists/${w.listId}/items-bulk`, { ids: [book], action: 'remove' });
+  assert.equal(r.body.items.length, 0);
+});

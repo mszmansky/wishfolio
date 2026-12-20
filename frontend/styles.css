@@ -236,8 +236,33 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 
 .list-foot { display: flex; justify-content: flex-start; margin: 28px 0 0; }
 .cat-group + .cat-group { margin-top: 34px; }
-.cat-head { display: flex; align-items: baseline; gap: 10px; font: 700 26px/1.2 var(--serif); margin: 0 0 14px; color: var(--cream); }
-.cat-head span { font: 600 14px var(--sans); color: var(--mint); }
+.cat-head { margin: 0 0 14px; }
+.cat-toggle { display: inline-flex; align-items: baseline; gap: 10px; border: 0; background: none; padding: 4px 0; min-height: 44px; color: var(--cream); font: 700 26px/1.2 var(--serif); text-align: left; }
+.cat-toggle small { font: 600 14px var(--sans); color: var(--mint); }
+.cat-toggle .chevron { width: 18px; height: 18px; color: var(--mint); align-self: center; transition: transform .15s; }
+.cat-toggle[aria-expanded="false"] .chevron { transform: rotate(-90deg); }
+.cat-group:has(.cat-toggle[aria-expanded="false"]) .cat-head { margin-bottom: 0; }
+
+/* ---------- choosing several gifts ---------- */
+.gift.selectable { cursor: pointer; position: relative; outline: 3px solid transparent; outline-offset: -3px; }
+.gift.selectable:hover { outline-color: rgba(242, 193, 78, .5); }
+.gift.is-selected { outline-color: var(--gold); }
+.pick-box { position: absolute; top: 12px; right: 12px; z-index: 2; width: 28px; height: 28px; border-radius: 8px; background: #fff; border: 2px solid #CFC6AE; display: flex; align-items: center; justify-content: center; color: var(--green); }
+.gift.is-selected .pick-box { background: var(--gold); border-color: var(--gold); }
+.bulk-bar {
+  position: sticky; bottom: 16px; z-index: 20; margin: 24px 0 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--cream); color: var(--ink); border-radius: 14px; padding: 10px 14px; box-shadow: 0 12px 30px rgba(0,0,0,.35);
+}
+.bulk-bar .spacer { flex: 1; }
+.bulk-count { font-weight: 700; }
+.bulk-bar .linkish { padding: 6px 4px; }
+.bulk-row { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; align-items: start; margin-bottom: 12px; }
+.bulk-check { display: flex; align-items: center; gap: 8px; min-height: 46px; font-size: 14px; font-weight: 700; color: var(--ink); cursor: pointer; }
+.bulk-check input { width: 18px; height: 18px; accent-color: var(--green); }
+.bulk-control input, .bulk-control select, .bulk-control textarea { width: 100%; min-height: 46px; padding: 10px 12px; border-radius: 10px; border: 1px solid #CFC6AE; background: #fff; color: var(--ink); }
+.bulk-control textarea { min-height: 80px; resize: vertical; }
+.bulk-control :disabled { background: #F3EFE6; color: var(--ink-soft); }
+@media (max-width: 640px) { .bulk-row { grid-template-columns: 1fr; gap: 4px; } }
 .gift-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; }
 .gift {
   background: var(--cream); color: var(--ink); border-radius: var(--radius); overflow: hidden;

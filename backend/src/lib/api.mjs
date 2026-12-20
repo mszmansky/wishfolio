@@ -110,6 +110,7 @@ function route(method, path) {
     ['POST', '/lists/:id/items', 'addItem'],
     ['PUT', '/lists/:id/items/:itemId', 'updateItem'], ['DELETE', '/lists/:id/items/:itemId', 'removeItem'],
     ['POST', '/lists/:id/items/:itemId/move', 'moveItem'],
+    ['POST', '/lists/:id/items-bulk', 'bulkItems'],
     ['PUT', '/lists/:id/items/:itemId/reservation', 'reserve'], ['DELETE', '/lists/:id/items/:itemId/reservation', 'release'],
     ['POST', '/lists/:id/owners', 'addOwner'], ['DELETE', '/lists/:id/owners/:who', 'removeOwner'],
     ['POST', '/lists/:id/share-code', 'newCode'],
@@ -261,6 +262,28 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     const reserved = await repo.query(pk, `RES#${item.id}#`);
     if (reserved.length) await repo.put({ ...item, removed: true, removedAt: iso() });
     else await repo.batchDel([{ PK: pk, SK: item.SK }, { PK: pk, SK: `COUNT#${item.id}` }]);
+  }
+
+  // The list a gift can be moved to: another list this person owns.
+  async function moveTarget(user, meta, toListId) {
+    const toId = idParam(String(toListId ?? ''));
+    if (toId === meta.id) throw new HttpError(400, 'Pick a different list');
+    const target = await loadMeta(toId);
+    if (await roleOn(user, target).catch(() => null) !== 'owner') throw new HttpError(403, 'You can only move gifts to your own lists');
+    return target;
+  }
+
+  // Carries gifts over to another list: a fresh copy there (no reservations), and gone from the
+  // old list exactly as if removed, so the owner learns nothing about reservations.
+  async function moveTo(meta, target, items) {
+    const count = (await repo.query(listPk(target.id), 'ITEM#')).filter((i) => !i.removed).length;
+    if (count + items.length > MAX_ITEMS) throw new HttpError(400, `"${target.title}" can hold only ${MAX_ITEMS} gifts`);
+    for (const item of items) {
+      const fresh = newId();
+      const { PK, SK, id: _old, removed, removedAt, ...fields } = item;
+      await repo.put({ ...fields, PK: listPk(target.id), SK: `ITEM#${fresh}`, id: fresh, movedFrom: meta.id, createdAt: iso(), updatedAt: iso() });
+      await takeOff(meta, item);
+    }
   }
 
   // A gift saved with a link fills in whatever was left blank (name, price, picture) from the
@@ -487,19 +510,52 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     // exactly as if it had been removed, so the owner learns nothing about reservations.
     async moveItem(user, body, { id, itemId }) {
       const meta = await requireOwner(user, idParam(id));
-      const toId = idParam(String(body.toListId ?? ''));
-      if (toId === meta.id) throw new HttpError(400, 'Pick a different list');
-      const target = await loadMeta(toId);
-      if (await roleOn(user, target).catch(() => null) !== 'owner') throw new HttpError(403, 'You can only move gifts to your own lists');
+      const target = await moveTarget(user, meta, body.toListId);
       const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
       if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
-      const count = (await repo.query(listPk(target.id), 'ITEM#')).filter((i) => !i.removed).length;
-      if (count >= MAX_ITEMS) throw new HttpError(400, `"${target.title}" already has ${MAX_ITEMS} gifts`);
-      const newId_ = newId();
-      const { PK, SK, id: _old, removed, removedAt, ...fields } = item;
-      await repo.put({ ...fields, PK: listPk(target.id), SK: `ITEM#${newId_}`, id: newId_, movedFrom: meta.id, createdAt: iso(), updatedAt: iso() });
-      await takeOff(meta, item);
+      await moveTo(meta, target, [item]);
       return { ...(await view(user, meta, 'owner')), movedTo: { id: target.id, title: target.title } };
+    },
+
+    // Several gifts at once: change some fields on all of them, remove them, or move them.
+    //   { ids, action: 'update', set: { category?, priority?, qty?, notes? } }  only the keys sent change
+    //   { ids, action: 'remove' }
+    //   { ids, action: 'move', toListId }
+    async bulkItems(user, body, { id }) {
+      const meta = await requireOwner(user, idParam(id));
+      if (!Array.isArray(body.ids) || !body.ids.length) throw new HttpError(400, 'Select at least one gift');
+      if (body.ids.length > MAX_ITEMS) throw new HttpError(400, 'Too many gifts selected');
+      const wanted = new Set(body.ids.map((x) => idParam(String(x))));
+      const items = (await repo.query(listPk(meta.id), 'ITEM#')).filter((i) => !i.removed && wanted.has(i.id));
+      if (!items.length) throw new HttpError(404, 'Those gifts are no longer on the list');
+      if (body.action === 'update') {
+        const set = body.set && typeof body.set === 'object' ? body.set : {};
+        const change = {};
+        if ('category' in set) change.category = str(set.category, 'Category', { max: 40 }) ?? null;
+        if ('notes' in set) change.notes = str(set.notes, 'Notes', { max: 1000 }) ?? null;
+        if ('qty' in set) change.qty = int(set.qty, 'Quantity', { fallback: 1 });
+        if ('priority' in set) {
+          if (!PRIORITIES.includes(set.priority)) throw new HttpError(400, 'Priority must be high, normal or low');
+          change.priority = set.priority;
+        }
+        if (!Object.keys(change).length) throw new HttpError(400, 'Choose something to change');
+        for (const item of items) {
+          const next = { ...item, ...change, updatedAt: iso() };
+          for (const k of Object.keys(change)) if (next[k] === null) delete next[k];
+          await repo.put(next);
+        }
+        return { ...(await view(user, meta, 'owner')), changed: items.length };
+      }
+      if (body.action === 'remove') {
+        for (const item of items) await takeOff(meta, item);
+        return { ...(await view(user, meta, 'owner')), changed: items.length };
+      }
+      if (body.action === 'move') {
+        const target = await moveTarget(user, meta, body.toListId);
+        await moveTo(meta, target, items);
+        return { ...(await view(user, meta, 'owner')), changed: items.length, movedTo: { id: target.id, title: target.title } };
+      }
+      throw new HttpError(400, 'Unknown action');
     },
 
     async reserve(user, body, { id, itemId }) {
