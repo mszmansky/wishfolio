@@ -51,7 +51,11 @@ echo "==> Installing dependencies and running tests"
 }
 
 echo "==> Building"
-sam build --cached
+# Each function is bundled into one file with esbuild (see Metadata in template.yaml), so the build
+# never copies node_modules and needs no cache. Old cache folders from the previous build style
+# held thousands of copied files; clear them so they can't slow anything down.
+rm -rf .aws-sam/cache .aws-sam/deps
+sam build
 
 # Reuse what the stack already has unless given, so a plain redeploy never drops the domain.
 current_param() {

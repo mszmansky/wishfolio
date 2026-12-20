@@ -90,6 +90,10 @@ else's match.
 
 ## Deploying
 
+Each Lambda function is bundled into a single file by esbuild during `sam build` (the `Metadata`
+blocks in `template.yaml`), so the build never copies `node_modules`. The AWS clients the tests use
+as devDependencies come from the Lambda runtime and are marked `External`.
+
 Needs the AWS CLI, AWS SAM CLI and Node.js 22.
 
 ```bash

@@ -196,8 +196,19 @@ Resources:
   CognitoMessageFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: src/handlers/cognito-message.handler
+      Handler: cognito-message.handler
       Timeout: 5
+    # Bundled into one file with esbuild: SAM never copies node_modules (that copy is what stalled deploys).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        # CommonJS output: the AWS libraries inside need Node's require(), which an ES-module bundle lacks.
+        Format: cjs
+        Platform: node
+        Target: es2022
+        Minify: false
+        EntryPoints:
+          - src/handlers/cognito-message.mjs
 
   CognitoMessagePermission:
     Type: AWS::Lambda::Permission
@@ -226,7 +237,7 @@ Resources:
   ApiFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Handler: src/handlers/api.handler
+      Handler: api.handler
       Timeout: 15
       Environment:
         Variables:
@@ -254,6 +265,23 @@ Resources:
             Path: /{proxy+}
             Method: ANY
 
+    # Bundled into one file with esbuild: SAM never copies node_modules (that copy is what stalled deploys).
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        # CommonJS output: the AWS libraries inside need Node's require(), which an ES-module bundle lacks.
+        Format: cjs
+        Platform: node
+        Target: es2022
+        Minify: false
+        EntryPoints:
+          - src/handlers/api.mjs
+        # Provided by the Lambda runtime (devDependencies here, for tests); everything else is bundled.
+        External:
+          - '@aws-sdk/client-cognito-identity-provider'
+          - '@aws-sdk/client-dynamodb'
+          - '@aws-sdk/lib-dynamodb'
+          - '@aws-sdk/client-sesv2'
   ApiLogs:
     Type: AWS::Logs::LogGroup
     Properties:
