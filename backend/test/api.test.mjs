@@ -467,3 +467,20 @@ test('CORS: the extension and local development get headers; other sites get non
   r = await handler(ev(null, 'GET'));
   assert.equal(r.statusCode, 200);
 });
+
+test('test email: to yourself or another address, fixed text, five an hour', async () => {
+  const { setup } = await import('./helpers.mjs');
+  const ctx = setup();
+  const mike = ctx.as('mike', 'mike@example.com');
+  let r = await mike('POST', '/me/test-email');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.to, 'mike@example.com');
+  assert.equal(ctx.mailer.sent[0].subject, 'Wishfolio test email');
+  r = await mike('POST', '/me/test-email', { to: 'MSzmansky@Pobox.com' });
+  assert.equal(r.body.to, 'mszmansky@pobox.com');
+  assert.match(ctx.mailer.sent[1].text, /sent to mszmansky@pobox\.com/);
+  assert.equal((await mike('POST', '/me/test-email', { to: 'not an email' })).status, 400);
+  for (let i = 0; i < 3; i++) assert.equal((await mike('POST', '/me/test-email')).status, 200);
+  assert.equal((await mike('POST', '/me/test-email')).status, 429);
+  assert.equal(ctx.mailer.sent.length, 5);
+});

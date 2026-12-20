@@ -33,6 +33,7 @@ const DETAIL_LABELS = ['Favorite color', 'Shirt size', 'Pant size', 'Shoe size',
 const OCCASIONS = ['Birthday', 'Wedding', 'Baby shower', 'Bridal shower', 'Christmas', 'Graduation', 'Anniversary', 'Housewarming'];
 
 const ICON = {
+  mail: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
   gift: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>',
   plus: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   more: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
@@ -796,6 +797,12 @@ function settingsDialog() {
         </div>
         <p class="form-error" data-email-error hidden></p>
       </div>
+      <button type="button" class="btn btn-line btn-small" data-test-email-toggle aria-expanded="false">${ICON.mail}Send a test email</button>
+      <div class="email-change" data-test-email-box hidden>
+        <div class="field"><label for="p-test-to">Send to</label>
+          <div class="copy-row"><input id="p-test-to" type="email" inputmode="email" value="${esc(p.email)}"><button type="button" class="btn btn-dark" data-send-test-email>Send</button></div></div>
+        <p class="test-email-result" data-test-email-result hidden></p>
+      </div>
       </div>
       <datalist id="detail-labels">${DETAIL_LABELS.map((o) => `<option value="${o}">`).join('')}</datalist>
       <fieldset class="details-edit" data-panel="details" hidden>
@@ -821,6 +828,29 @@ function settingsDialog() {
       d.querySelectorAll('[data-tab]').forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
       d.querySelectorAll('[data-panel]').forEach((panel) => { panel.hidden = panel.dataset.panel !== tab.dataset.tab; });
     }));
+    // A fixed test email, to check that Wishfolio's email reaches an address.
+    const testBox = d.querySelector('[data-test-email-box]');
+    const testToggle = d.querySelector('[data-test-email-toggle]');
+    const testResult = testBox.querySelector('[data-test-email-result]');
+    testToggle.addEventListener('click', () => {
+      testBox.hidden = !testBox.hidden;
+      testToggle.setAttribute('aria-expanded', String(!testBox.hidden));
+      testResult.hidden = true;
+    });
+    testBox.querySelector('[data-send-test-email]').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true; testResult.hidden = true;
+      try {
+        const r = await api('POST', '/me/test-email', { to: testBox.querySelector('#p-test-to').value.trim() });
+        testResult.textContent = `Sent to ${r.to} at ${new Date(r.sentAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
+        testResult.classList.remove('is-error');
+      } catch (err) {
+        testResult.textContent = err.message;
+        testResult.classList.add('is-error');
+      } finally {
+        testResult.hidden = false; btn.disabled = false;
+      }
+    });
     // Changing the sign-in email (Cognito sends a code to the new address).
     const box = d.querySelector('[data-email-box]');
     const toggle = d.querySelector('[data-email-change]');

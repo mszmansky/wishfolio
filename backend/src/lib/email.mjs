@@ -122,3 +122,19 @@ export function buildSantaMatch({ title, giverName, recipientName, wish, budget,
     }),
   };
 }
+
+/** A fixed test message, to check that Wishfolio's email reaches an address. */
+export function buildTestEmail({ to, sentAt, appUrl }) {
+  const when = new Date(sentAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Detroit' });
+  return {
+    subject: 'Wishfolio test email',
+    text: `This is a test email from ${APP}, sent to ${to} on ${when} (Eastern).\n\nIf you're reading this, Wishfolio's sign-in codes and invitations can reach this address.${appUrl ? `\n\n${appUrl}` : ''}`,
+    html: layout({
+      heading: 'Test email',
+      inner: p(`This is a test email from ${APP}, sent to <b>${esc(to)}</b> on ${esc(when)} (Eastern).`)
+        + p("If you're reading this, Wishfolio's sign-in codes and invitations can reach this address.")
+        + (appUrl ? button(appUrl, 'Open Wishfolio') : ''),
+      footer: 'You received this because someone sent a Wishfolio test email to this address.',
+    }),
+  };
+}

@@ -8,12 +8,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { HttpError } from './auth.mjs';
 import { ChangedError, emailPk, listPk, sharePk, SoldOutError, userPk } from './repo.mjs';
 import { buyerView, ownerView, PRIORITIES } from './views.mjs';
-import { buildCoOwnerInvite } from './email.mjs';
+import { buildCoOwnerInvite, buildTestEmail } from './email.mjs';
 import { createSanta } from './santa.mjs';
 
 export const MAX_LISTS = 50;     // lists one person can own
 export const MAX_ITEMS = 300;    // gifts on one list
 export const MAX_OWNERS = 6;     // owners and pending co-owners on one list
+const TEST_EMAILS_PER_HOUR = 5;
 export const MAX_QTY = 99;
 export const MAX_DETAILS = 30;  // label/value details on a profile (sizes, favorite color...)
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -104,7 +105,7 @@ function route(method, path) {
     return params;
   };
   const table = [
-    ['GET', '/me', 'getMe'], ['PUT', '/me', 'putMe'],
+    ['GET', '/me', 'getMe'], ['PUT', '/me', 'putMe'], ['POST', '/me/test-email', 'testEmail'],
     ['POST', '/me/avatar', 'avatarUpload'], ['POST', '/me/avatar/:aid/complete', 'avatarComplete'], ['DELETE', '/me/avatar', 'avatarRemove'],
     ['POST', '/lists', 'createList'], ['POST', '/santas', 'createSanta'],
     ['PUT', '/lists/:id/wish', 'santaWish'], ['POST', '/lists/:id/invites', 'santaInvite'],
@@ -407,6 +408,27 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
         };
       }));
       return { profile: await profileOut(user, profile), lists };
+    },
+
+    // Sends a fixed test message, so you can check that Wishfolio's email reaches an address.
+    // Any address, but at most TEST_EMAILS_PER_HOUR per person, and the text can't be changed.
+    async testEmail(user, body) {
+      if (!mailer) throw new HttpError(503, 'Email is not set up');
+      const to = body.to ? email(body.to, 'Email') : user.email;
+      const profile = (await repo.get(userPk(user.sub), 'PROFILE')) ?? { PK: userPk(user.sub), SK: 'PROFILE' };
+      const hourAgo = now().getTime() - 3600_000;
+      const recent = (profile.testEmails ?? []).filter((t) => Date.parse(t) > hourAgo);
+      if (recent.length >= TEST_EMAILS_PER_HOUR) throw new HttpError(429, `You can send ${TEST_EMAILS_PER_HOUR} test emails an hour. Try again later.`);
+      const sentAt = iso();
+      let result;
+      try {
+        result = await mailer.send({ to, ...buildTestEmail({ to, sentAt, appUrl }) });
+      } catch (err) {
+        console.error('Test email failed', err);
+        throw new HttpError(502, `Amazon SES didn't accept the email: ${err?.message ?? 'unknown error'}`);
+      }
+      await repo.put({ ...profile, testEmails: [...recent, sentAt] });
+      return { to, sentAt, messageId: result?.messageId ?? null };
     },
 
     async putMe(user, body) {
