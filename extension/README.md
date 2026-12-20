@@ -7,9 +7,10 @@ Amazon's page parts, or the shop's share tags), then opens `https://wishfolio.or
 window with those filled in. You pick the list and press **Add gift**. Anything the page didn't
 give is looked up from the link, like pasting a link in Wishfolio.
 
-The window is the Wishfolio website, so it uses your normal Wishfolio sign-in. The extension only
-asks for `activeTab` (it can read the page you're on only when you click the button) and
-`scripting`; it stores nothing.
+The window is the Wishfolio website, so it uses your normal Wishfolio sign-in. The extension reads
+a page only when you click its button, and stores nothing. It asks for website access
+(`host_permissions`) because Safari doesn't list an extension under Settings > Websites, or let it
+read the page on a click, with `activeTab` alone; Safari still lets you choose which sites to allow.
 
 ## Safari (Mac)
 
