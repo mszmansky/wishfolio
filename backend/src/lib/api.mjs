@@ -9,6 +9,7 @@ import { HttpError } from './auth.mjs';
 import { ChangedError, emailPk, listPk, sharePk, SoldOutError, userPk } from './repo.mjs';
 import { buyerView, ownerView, PRIORITIES } from './views.mjs';
 import { buildCoOwnerInvite } from './email.mjs';
+import { createSanta } from './santa.mjs';
 
 export const MAX_LISTS = 50;     // lists one person can own
 export const MAX_ITEMS = 300;    // gifts on one list
@@ -105,7 +106,11 @@ function route(method, path) {
   const table = [
     ['GET', '/me', 'getMe'], ['PUT', '/me', 'putMe'],
     ['POST', '/me/avatar', 'avatarUpload'], ['POST', '/me/avatar/:aid/complete', 'avatarComplete'], ['DELETE', '/me/avatar', 'avatarRemove'],
-    ['POST', '/lists', 'createList'],
+    ['POST', '/lists', 'createList'], ['POST', '/santas', 'createSanta'],
+    ['PUT', '/lists/:id/wish', 'santaWish'], ['POST', '/lists/:id/invites', 'santaInvite'],
+    ['DELETE', '/lists/:id/invites/:who', 'santaUninvite'], ['DELETE', '/lists/:id/people/:who', 'santaRemove'],
+    ['PUT', '/lists/:id/exclusions', 'santaExclusions'], ['POST', '/lists/:id/draw', 'santaDraw'],
+    ['DELETE', '/lists/:id/draw', 'santaUndraw'],
     ['GET', '/lists/:id', 'getList'], ['PUT', '/lists/:id', 'updateList'], ['DELETE', '/lists/:id', 'deleteList'],
     ['POST', '/lists/:id/items', 'addItem'],
     ['PUT', '/lists/:id/items/:itemId', 'updateItem'], ['DELETE', '/lists/:id/items/:itemId', 'removeItem'],
@@ -141,6 +146,16 @@ function route(method, path) {
  */
 export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, session, now = () => new Date() }) {
   const iso = () => now().toISOString();
+  const santa = createSanta({
+    repo, mailer, appUrl, iso, newShareCode, sharePk,
+    v: { str, price, date, email, idParam }, profileOut: (u, p) => profileOut(u, p),
+  });
+  // A Secret Santa is a list too (kind 'santa'); the gift routes don't apply to it.
+  async function loadSanta(listId) {
+    const meta = await loadMeta(idParam(listId));
+    if (meta.kind !== 'santa') throw new HttpError(404, 'Not found');
+    return meta;
+  }
 
   // ---------- profile photo (same as Vehicle Maintenance and Occasions Address Book) ----------
   // The browser crops the photo to a square JPEG, asks for an upload link, PUTs the file straight
@@ -197,6 +212,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
 
   /** The caller's role on the list, or 404 if they aren't on it. */
   async function roleOn(user, meta) {
+    if (meta.kind === 'santa') throw new HttpError(404, "That doesn't apply to a Secret Santa");
     if ((meta.owners ?? []).some((o) => o.sub === user.sub)) return 'owner';
     const member = await repo.get(listPk(meta.id), `MEMBER#${user.sub}`);
     if (member?.role === 'buyer') {
@@ -207,8 +223,13 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     throw new HttpError(404, "This list isn't shared with you");
   }
 
-  async function requireOwner(user, listId) {
+  async function requireOwner(user, listId, { santaOk = false } = {}) {
     const meta = await loadMeta(listId);
+    if (meta.kind === 'santa') {
+      if (!santaOk) throw new HttpError(400, "That doesn't apply to a Secret Santa");
+      if (await santa.roleOn(user, meta) !== 'organizer') throw new HttpError(403, 'Only the organizer can do that');
+      return meta;
+    }
     if (await roleOn(user, meta) !== 'owner') throw new HttpError(403, 'Only the list owners can do that');
     return meta;
   }
@@ -367,6 +388,11 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
         if (meta) await claimInvite(user, meta);
         else await repo.del(inv.PK, inv.SK);
       }
+      for (const inv of await repo.query(emailPk(user.email), 'SANTAINV#')) {
+        const meta = await repo.get(listPk(inv.listId), 'META');
+        if (meta && !meta.drawnAt) await santa.roleOn(user, meta).catch(() => {});
+        else await repo.del(inv.PK, inv.SK);
+      }
       const links = await repo.query(userPk(user.sub), 'LIST#');
       const metas = links.length ? await repo.batchGet(links.map((l) => ({ PK: listPk(l.listId), SK: 'META' }))) : [];
       const byId = new Map(metas.map((m) => [m.id, m]));
@@ -374,6 +400,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
         const m = byId.get(l.listId);
         return {
           id: m.id, title: m.title, occasion: m.occasion ?? null, eventDate: m.eventDate ?? null,
+          kind: m.kind ?? 'list', budget: m.budget ?? null, drawnAt: m.drawnAt ?? null,
           role: l.role, ownerNames: (m.owners ?? []).map((o) => o.name || o.email.split('@')[0]),
           photoUrl: await photoLink(m),
           photoFrame: m.photoFrame ?? null,
@@ -456,12 +483,28 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       return { status: 201, body: await view(user, meta, 'owner') };
     },
 
+    async createSanta(user, body) {
+      const owned = (await repo.query(userPk(user.sub), 'LIST#')).filter((l) => l.role === 'owner');
+      if (owned.length >= MAX_LISTS) throw new HttpError(400, `You can have up to ${MAX_LISTS} lists`);
+      return santa.create(user, body);
+    },
+    santaWish: async (user, body, { id }) => santa.setWish(user, await loadSanta(id), body),
+    santaInvite: async (user, body, { id }) => santa.invite(user, await loadSanta(id), body),
+    santaUninvite: async (user, _b, { id, who }) => santa.uninvite(user, await loadSanta(id), who),
+    santaRemove: async (user, _b, { id, who }) => santa.removePerson(user, await loadSanta(id), who),
+    santaExclusions: async (user, body, { id }) => santa.setExclusions(user, await loadSanta(id), body),
+    santaDraw: async (user, body, { id }) => santa.draw(user, await loadSanta(id), body),
+    santaUndraw: async (user, _b, { id }) => santa.undoDraw(user, await loadSanta(id)),
+
     async getList(user, _body, { id }) {
       const meta = await loadMeta(idParam(id));
+      if (meta.kind === 'santa') return santa.view(user, meta, await santa.roleOn(user, meta));
       return view(user, meta, await roleOn(user, meta));
     },
 
     async updateList(user, body, { id }) {
+      const found = await loadMeta(idParam(id));
+      if (found.kind === 'santa') return santa.update(user, found, body);
       const meta = await requireOwner(user, idParam(id));
       Object.assign(meta, listFields(body), { updatedAt: iso() });
       await repo.put(meta);
@@ -469,11 +512,12 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     },
 
     async deleteList(user, _body, { id }) {
-      const meta = await requireOwner(user, idParam(id));
+      const meta = await requireOwner(user, idParam(id), { santaOk: true });
       const all = await repo.query(listPk(meta.id));
       const keys = all.map(({ PK, SK }) => ({ PK, SK }));
       for (const m of all.filter((r) => r.SK.startsWith('MEMBER#'))) keys.push({ PK: userPk(m.SK.slice(7)), SK: `LIST#${meta.id}` });
       for (const e of meta.pendingOwners ?? []) keys.push({ PK: emailPk(e), SK: `OWNINV#${meta.id}` });
+      for (const e of meta.invited ?? []) keys.push({ PK: emailPk(e), SK: `SANTAINV#${meta.id}` });
       if (meta.shareCode) keys.push({ PK: sharePk(meta.shareCode), SK: 'SHARE' });
       await repo.batchDel(keys);
       if (meta.photo && files) await files.remove([meta.photo.key]).catch((e) => console.error('List photo', e));
@@ -687,18 +731,20 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     },
 
     async newCode(user, _body, { id }) {
-      const meta = await requireOwner(user, idParam(id));
+      const meta = await requireOwner(user, idParam(id), { santaOk: true });
       const code = newShareCode();
       const old = meta.shareCode;
       meta.shareCode = code;
       await repo.put({ PK: sharePk(code), SK: 'SHARE', listId: meta.id, at: iso() });
       await repo.put(meta);
       if (old) await repo.del(sharePk(old), 'SHARE');
+      if (meta.kind === 'santa') return santa.view(user, meta, 'organizer');
       return view(user, meta, 'owner');
     },
 
     async leave(user, _body, { id }) {
       const meta = await loadMeta(idParam(id));
+      if (meta.kind === 'santa') return santa.leave(user, meta);
       const role = await roleOn(user, meta);
       if (role === 'owner') return handlers.removeOwner(user, {}, { id, who: user.sub });
       const pk = listPk(meta.id);
@@ -722,6 +768,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       const share = await repo.get(sharePk(code), 'SHARE');
       if (!share) throw new HttpError(404, 'This share link is no longer valid. Ask for a new one.');
       const meta = await loadMeta(share.listId);
+      if (meta.kind === 'santa') return santa.join(user, meta);
       let role;
       try { role = await roleOn(user, meta); } catch (e) { if (e.status !== 404) throw e; }
       if (!role) {

@@ -42,6 +42,7 @@ const ICON = {
   pencil: '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   trashBtn: '<svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path d="M2.5 4h11M6.5 4V2.75c0-.4.3-.75.75-.75h1.5c.4 0 .75.35.75.75V4M4 4l.6 9.1c.05.5.45.9 1 .9h4.8c.55 0 .95-.4 1-.9L12 4M6.75 6.75v4.5M9.25 6.75v4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   shareDots: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  star: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z"/></svg>',
   share: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
 };
 
@@ -332,7 +333,8 @@ function listCard(l) {
 }
 
 function renderHome() {
-  const mine = me.lists.filter((l) => l.role === 'owner');
+  const santas = me.lists.filter((l) => l.kind === 'santa');
+  const mine = me.lists.filter((l) => l.role === 'owner' && l.kind !== 'santa');
   const shopping = me.lists.filter((l) => l.role === 'buyer');
   $main.innerHTML = `
     <div class="section-head"><h2>My lists</h2></div>
@@ -340,7 +342,16 @@ function renderHome() {
       ${mine.map(listCard).join('')}
       <button type="button" class="new-card" id="new-list">${ICON.plus}New list</button>
     </div>
-    ${shopping.length ? `<div class="section-head"><h2>Shopping for</h2></div><div class="list-grid">${shopping.map(listCard).join('')}</div>` : ''}`;
+    ${shopping.length ? `<div class="section-head"><h2>Shopping for</h2></div><div class="list-grid">${shopping.map(listCard).join('')}</div>` : ''}
+    <div class="section-head"><h2>Secret Santa</h2></div>
+    <div class="list-grid">
+      ${santas.map(santaCard).join('')}
+      <button type="button" class="new-card" id="new-santa">${ICON.plus}New Secret Santa</button>
+    </div>`;
+  $main.querySelector('#new-santa').addEventListener('click', async () => {
+    const created = await santaDialog();
+    if (created) navigate(`/list/${created.list.id}`);
+  });
   $main.querySelector('#new-list').addEventListener('click', async () => {
     const created = await listDialog();
     if (created) navigate(`/list/${created.list.id}`);
@@ -696,10 +707,10 @@ function bulkEditDialog(listId, ids) {
   });
 }
 
-function shareDialog(list) {
+function shareDialog(list, title = 'Share this list') {
   const link = `${location.origin}/join/${list.shareCode}`;
   return openDialog(`
-    <h2 id="dialog-title">Share this list</h2>
+    <h2 id="dialog-title">${esc(title)}</h2>
     <div class="field">
       <label for="s-link">Share link</label>
       <div class="copy-row"><input id="s-link" readonly value="${esc(link)}"><button type="button" class="btn btn-dark" data-copy autofocus>Copy</button></div>
@@ -1002,6 +1013,7 @@ function ownerDetailsHtml(list) {
 }
 
 function renderList(view) {
+  if (view.kind === 'santa') return renderSanta(view);
   listCache = view;
   const { list, role } = view;
   const owner = role === 'owner';
@@ -1208,6 +1220,240 @@ async function manageOwners(view) {
       return manageOwners(next);
     } catch (err) { toast(err.message, { error: true }); }
   }
+}
+
+
+// ---------- Secret Santa ----------
+// A group draws names once; each person sees only who they're buying for. The organizer sees who
+// has joined, invites people, sets pairs who can't draw each other, and runs the draw.
+function santaCard(l) {
+  const bits = [l.budget != null ? `${money(l.budget)} limit` : '', longDate(l.eventDate)].filter(Boolean).join(' · ');
+  return `<a class="list-card santa-card" href="/list/${esc(l.id)}" data-nav>
+    <div class="band santa-band">${ICON.star}</div>
+    <div class="body">
+      <h3>${esc(l.title)}</h3>
+      <span class="meta">${l.drawnAt ? 'Names drawn' : 'Waiting for the draw'}${l.role === 'owner' ? ' · You organize' : ''}</span>
+      ${bits ? `<span class="meta">${esc(bits)}</span>` : ''}
+    </div>
+  </a>`;
+}
+
+function santaDialog(existing) {
+  const l = existing ?? {};
+  return formDialog(`
+    <h2 id="dialog-title">${existing ? 'Edit Secret Santa' : 'New Secret Santa'}</h2>
+    <form novalidate>
+      <div class="field"><label for="ss-title">Name</label>
+        <input id="ss-title" name="title" maxlength="120" required autofocus value="${esc(l.title ?? '')}" placeholder="Family Secret Santa"></div>
+      <div class="field-row">
+        <div class="field"><label for="ss-budget">Spending limit</label>
+          <input id="ss-budget" name="budget" inputmode="decimal" value="${l.budget != null ? esc(String(l.budget)) : ''}" placeholder="$50"></div>
+        <div class="field"><label for="ss-date">Exchange date</label>
+          <input id="ss-date" name="eventDate" type="date" value="${esc(l.eventDate ?? '')}"></div>
+      </div>
+      <div class="field"><label for="ss-theme">Theme</label>
+        <input id="ss-theme" name="theme" maxlength="200" value="${esc(l.theme ?? '')}" placeholder="Something for their New Year's resolution"></div>
+      <div class="field"><label for="ss-notes">Notes</label>
+        <textarea id="ss-notes" name="notes" maxlength="1000">${esc(l.notes ?? '')}</textarea></div>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Create'}</button>
+      </div>
+    </form>`, (v) => (existing ? api('PUT', `/lists/${l.id}`, v) : api('POST', '/santas', v)));
+}
+
+function santaInviteDialog(list) {
+  return formDialog(`
+    <h2 id="dialog-title">Invite by email</h2>
+    <form novalidate>
+      <div class="field"><label for="si-emails">Email addresses</label>
+        <textarea id="si-emails" name="emails" autofocus placeholder="teri@example.com, tom@example.com"></textarea></div>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="submit" class="btn btn-dark">Send invites</button>
+      </div>
+    </form>`, (v) => api('POST', `/lists/${list.id}/invites`, { emails: v.emails }));
+}
+
+function exclusionDialog(view) {
+  const opts = view.people.map((p) => `<option value="${esc(p.sub)}">${esc(p.name)}</option>`).join('');
+  return formDialog(`
+    <h2 id="dialog-title">Add an exclusion</h2>
+    <form novalidate>
+      <div class="field-row">
+        <div class="field"><label for="ex-a">Person</label><select id="ex-a" name="a">${opts}</select></div>
+        <div class="field"><label for="ex-b">Can't draw</label><select id="ex-b" name="b">${opts}</select></div>
+      </div>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="submit" class="btn btn-dark">Add</button>
+      </div>
+    </form>`, async (v) => {
+    if (v.a === v.b) throw new Error('Pick two different people');
+    return saveExclusions(view, [...view.list.exclusions, [v.a, v.b]]);
+  }, (d) => { const b = d.querySelector('#ex-b'); if (b.options.length > 1) b.selectedIndex = 1; });
+}
+
+async function saveExclusions(view, pairs) {
+  if (view.list.drawnAt) {
+    const ok = await confirmDialog({ title: 'Undo the draw?', message: 'Changing exclusions undoes the draw. You can draw again after.', confirmLabel: 'Change' });
+    if (!ok) return null;
+  }
+  return api('PUT', `/lists/${view.list.id}/exclusions`, { pairs });
+}
+
+function renderSanta(view) {
+  listCache = view;
+  const { list, role, match } = view;
+  const organizer = role === 'organizer';
+  const nameOf = new Map(view.people.map((p) => [p.sub, p.name]));
+  const eyebrow = ['Secret Santa', longDate(list.eventDate)].filter(Boolean).join(' · ');
+  const person = (p) => `<li>
+      ${avatarHtml(p, p.name, 36)}
+      <span class="who">${esc(p.name)}${p.organizer || p.me ? `<small>${[p.organizer ? 'Organizer' : '', p.me ? 'You' : ''].filter(Boolean).join(' · ')}</small>` : ''}</span>
+      ${organizer && !p.organizer ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove-person="${esc(p.sub)}" title="Remove ${esc(p.name)}" aria-label="Remove ${esc(p.name)}">${ICON.trashBtn}</button>` : ''}
+    </li>`;
+
+  $main.innerHTML = `
+    <section class="list-hero">
+      <div>
+        <span class="eyebrow">${esc(eyebrow)}</span>
+        <h1>${esc(list.title)}</h1>
+        <p class="by">${organizer ? "You're the organizer" : `Organized by ${esc(list.organizer ?? '')}`}</p>
+        ${list.notes ? `<p class="list-notes">${esc(list.notes)}</p>` : ''}
+      </div>
+      <div class="stats">
+        <div class="stat"><b>${view.people.length}</b><span>${view.people.length === 1 ? 'person' : 'people'}</span></div>
+        ${list.budget != null ? `<div class="stat gold"><b>${money(list.budget)}</b><span>limit</span></div>` : ''}
+      </div>
+    </section>
+    ${list.theme ? `<dl class="details santa-theme"><div><dt>Theme</dt><dd>${esc(list.theme)}</dd></div></dl>` : ''}
+    <div class="toolbar">
+      <div class="hero-actions">
+        ${organizer ? `<button type="button" class="btn btn-gold" id="draw">${list.drawnAt ? 'Draw again' : 'Draw names'}</button>
+          ${list.drawnAt ? '' : '<button type="button" class="btn btn-ghost" id="invite">Invite by email</button>'}` : ''}
+      </div>
+      <div class="toolbar-end">
+        ${organizer && !list.drawnAt ? `<button type="button" class="icon-btn" id="share" title="Share" aria-label="Share">${ICON.shareDots}</button>` : ''}
+        <div class="account">
+          <button type="button" class="icon-btn" id="list-menu" aria-label="More" aria-haspopup="menu" aria-expanded="false">${ICON.more}</button>
+          <div class="menu" role="menu" hidden>
+            ${organizer ? `<button type="button" role="menuitem" data-act="edit">Edit Secret Santa</button>
+              ${list.drawnAt ? '<button type="button" role="menuitem" data-act="undraw">Undo the draw</button>' : ''}<hr>
+              <button type="button" role="menuitem" data-act="delete">Delete Secret Santa</button>`
+    : '<button type="button" role="menuitem" data-act="leave">Leave this Secret Santa</button>'}
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="santa-grid">
+      <section class="santa-panel santa-match">
+        ${match ? `<span class="santa-label">You're Secret Santa for</span>
+          <div class="match-who">${avatarHtml(match, match.name, 56)}<b>${esc(match.name)}</b></div>
+          ${match.wish ? `<p class="match-wish"><span class="santa-label">They'd like</span>${esc(match.wish)}</p>` : ''}`
+    : `<span class="santa-label">${list.drawnAt ? 'Not in this draw' : 'Names not drawn yet'}</span>
+          <p class="match-wait">${organizer ? `${view.people.length} joined` : 'Check back after the draw'}</p>`}
+      </section>
+      <form class="santa-panel" id="wish-form" novalidate>
+        <label class="santa-label" for="wish">What you'd like</label>
+        <textarea id="wish" name="wish" maxlength="500" placeholder="${esc(list.theme ? `Theme: ${list.theme}` : 'Optional')}">${esc(view.me.wish ?? '')}</textarea>
+        <div class="actions"><button type="submit" class="btn btn-dark btn-small">Save</button></div>
+      </form>
+    </div>
+    <div class="section-head"><h2>People</h2></div>
+    <ul class="people santa-people">
+      ${view.people.map(person).join('')}
+      ${organizer ? (list.invited ?? []).map((e) => `<li>${avatarHtml(null, e, 36)}<span class="who">${esc(e)}<small>Invited</small></span>
+        <button type="button" class="btn btn-line icon-only del-btn" data-uninvite="${esc(e)}" title="Cancel invitation" aria-label="Cancel invitation for ${esc(e)}">${ICON.trashBtn}</button></li>`).join('') : ''}
+    </ul>
+    ${organizer ? `<div class="section-head"><h2>Exclusions</h2></div>
+    <ul class="people santa-people">
+      ${list.exclusions.map(([a, b], i) => `<li><span class="who">${esc(nameOf.get(a))} &amp; ${esc(nameOf.get(b))}</span>
+        <button type="button" class="btn btn-line icon-only del-btn" data-unexclude="${i}" title="Remove exclusion" aria-label="Remove exclusion">${ICON.trashBtn}</button></li>`).join('')}
+    </ul>
+    <div class="list-foot"><button type="button" class="btn btn-ghost" id="exclude" ${view.people.length < 2 ? 'disabled' : ''}>${ICON.plus}Add exclusion</button></div>` : ''}`;
+  bindSanta(view);
+}
+
+function bindSanta(view) {
+  const { list } = view;
+  const base = `/lists/${list.id}`;
+  const run = async (fn, done) => {
+    try {
+      const next = await fn();
+      if (next) renderSanta(next);
+      if (done) toast(done);
+    } catch (err) {
+      toast(err.message, { error: true });
+      if (err.status === 404 || err.status === 409) loadList(list.id);
+    }
+  };
+  $main.querySelector('#wish-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    run(() => api('PUT', `${base}/wish`, { wish: e.target.wish.value }), 'Saved');
+  });
+  $main.querySelector('#draw')?.addEventListener('click', async () => {
+    const again = !!list.drawnAt;
+    const ok = await confirmDialog({
+      title: again ? 'Draw names again?' : 'Draw names?',
+      message: again ? 'Everyone gets a new person and a new email.' : `${view.people.length} people. Each one gets an email with the person they're buying for.`,
+      confirmLabel: again ? 'Draw again' : 'Draw names',
+    });
+    if (ok) run(() => api('POST', `${base}/draw`, again ? { redraw: true } : undefined), 'Names drawn. Everyone has been emailed.');
+  });
+  $main.querySelector('#invite')?.addEventListener('click', async () => {
+    const next = await santaInviteDialog(list);
+    if (next) { renderSanta(next); toast(next.invitedCount ? `${next.invitedCount} ${next.invitedCount === 1 ? 'invite' : 'invites'} sent` : 'Already invited'); }
+  });
+  $main.querySelector('#share')?.addEventListener('click', async () => {
+    const r = await shareDialog(list, 'Share this Secret Santa');
+    if (r !== 'new') return;
+    const ok = await confirmDialog({ title: 'Make a new share link?', message: 'The current link will stop working. People who already joined stay in.', confirmLabel: 'Make new link' });
+    if (!ok) return;
+    try { const next = await api('POST', `${base}/share-code`); renderSanta(next); shareDialog(next.list, 'Share this Secret Santa'); } catch (err) { toast(err.message, { error: true }); }
+  });
+  $main.querySelector('#exclude')?.addEventListener('click', async () => {
+    const next = await exclusionDialog(view);
+    if (next && next.list) renderSanta(next);
+  });
+  $main.querySelectorAll('[data-unexclude]').forEach((b) => b.addEventListener('click', async () => {
+    const pairs = list.exclusions.filter((_, i) => i !== Number(b.dataset.unexclude));
+    try { const next = await saveExclusions(view, pairs); if (next) renderSanta(next); } catch (err) { toast(err.message, { error: true }); }
+  }));
+  $main.querySelectorAll('[data-remove-person]').forEach((b) => b.addEventListener('click', async () => {
+    const p = view.people.find((x) => x.sub === b.dataset.removePerson);
+    const ok = await confirmDialog({ title: `Remove ${p.name}?`, message: list.drawnAt ? 'This undoes the draw. You can draw again after.' : '', confirmLabel: 'Remove', danger: true });
+    if (ok) run(() => api('DELETE', `${base}/people/${encodeURIComponent(p.sub)}`));
+  }));
+  $main.querySelectorAll('[data-uninvite]').forEach((b) => b.addEventListener('click', () => run(() => api('DELETE', `${base}/invites/${encodeURIComponent(b.dataset.uninvite)}`))));
+
+  const menuBtn = $main.querySelector('#list-menu');
+  const menu = menuBtn.nextElementSibling;
+  const toggle = (open) => { menu.hidden = !open; menuBtn.setAttribute('aria-expanded', String(open)); };
+  menuBtn.addEventListener('click', (e) => { e.stopPropagation(); const open = menu.hidden; closeMenus(); toggle(open); });
+  menu.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (!act) return;
+    toggle(false);
+    if (act === 'edit') {
+      const next = await santaDialog(list);
+      if (next) renderSanta(next);
+    } else if (act === 'undraw') {
+      const ok = await confirmDialog({ title: 'Undo the draw?', message: 'Nobody will have a person until you draw again. New people can join.', confirmLabel: 'Undo the draw', danger: true });
+      if (ok) run(() => api('DELETE', `${base}/draw`), 'Draw undone');
+    } else if (act === 'delete') {
+      const ok = await confirmDialog({ title: 'Delete this Secret Santa?', message: `"${list.title}" will be deleted for everyone. This can't be undone.`, confirmLabel: 'Delete', danger: true });
+      if (!ok) return;
+      try { await api('DELETE', base); me = null; navigate('/', { replace: true }); toast('Secret Santa deleted'); } catch (err) { toast(err.message, { error: true }); }
+    } else if (act === 'leave') {
+      const ok = await confirmDialog({ title: 'Leave this Secret Santa?', message: '', confirmLabel: 'Leave', danger: true });
+      if (!ok) return;
+      try { await api('DELETE', `${base}/membership`); me = null; navigate('/', { replace: true }); } catch (err) { toast(err.message, { error: true }); }
+    }
+  });
 }
 
 async function loadList(id) {

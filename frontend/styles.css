@@ -349,3 +349,24 @@ dialog::backdrop { background: rgba(5, 25, 19, 0.7); }
   .field-row { grid-template-columns: 1fr; }
   .gift-grid, .list-grid { grid-template-columns: 1fr; }
 }
+
+/* Secret Santa */
+.santa-band { background: #9E2B25; }
+.santa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+.santa-panel { background: var(--cream); color: var(--ink); border-radius: var(--radius); padding: 22px 24px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.santa-match { background: var(--gold-soft); }
+.santa-label { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); display: block; }
+.match-who { display: flex; align-items: center; gap: 14px; }
+.match-who b { font: 700 34px/1.1 var(--serif); overflow-wrap: anywhere; }
+.match-wish { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+.match-wish .santa-label { margin-bottom: 2px; }
+.match-wait { margin: 0; font: 600 24px/1.2 var(--serif); }
+.santa-panel textarea { min-height: 90px; resize: vertical; font: inherit; border: 1px solid #D9CFB8; border-radius: 10px; padding: 10px 12px; background: #fff; color: var(--ink); }
+.santa-panel textarea:focus { outline: 3px solid var(--gold); outline-offset: 0; }
+.santa-panel .actions { margin: 0; justify-content: flex-end; }
+.santa-people { background: var(--cream); color: var(--ink); border-radius: var(--radius); padding: 4px 20px; }
+.santa-people:empty { display: none; }
+.santa-people li { justify-content: flex-start; }
+.santa-people li:last-child { border-bottom: 0; }
+.santa-people .who { flex: 1; }
+.details.santa-theme { grid-template-columns: minmax(0, 640px); }

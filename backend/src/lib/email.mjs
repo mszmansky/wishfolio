@@ -69,3 +69,56 @@ export function buildCoOwnerInvite({ fromName, title, appUrl }) {
     }),
   };
 }
+
+const money = (n) => (n === undefined || n === null ? null : `$${Number(n).toFixed(Number.isInteger(Number(n)) ? 0 : 2)}`);
+const longDay = (d) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : null);
+
+function santaFacts({ budget, theme, eventDate }) {
+  const rows = [
+    money(budget) && ['Spending limit', money(budget)],
+    theme && ['Theme', theme],
+    longDay(eventDate) && ['Exchange', longDay(eventDate)],
+  ].filter(Boolean);
+  return {
+    html: rows.length ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px;font-size:15px">${rows.map(([k, val]) => `<tr><td style="padding:2px 14px 2px 0;color:#5C6B63">${k}</td><td style="padding:2px 0;font-weight:700">${esc(val)}</td></tr>`).join('')}</table>` : '',
+    text: rows.map(([k, val]) => `${k}: ${val}`).join('\n'),
+  };
+}
+
+/** Invites someone to join a Secret Santa. */
+export function buildSantaInvite({ fromName, title, budget, theme, eventDate, joinUrl }) {
+  const facts = santaFacts({ budget, theme, eventDate });
+  return {
+    subject: `${fromName} invited you to the Secret Santa "${title}"`,
+    text: `${fromName} invited you to the Secret Santa "${title}" on ${APP}.\n\n${facts.text ? `${facts.text}\n\n` : ''}Join here: ${joinUrl}\n\nOnce everyone has joined, names are drawn and you'll get an email telling you who you're buying for.`,
+    html: layout({
+      heading: "You're invited to a Secret Santa",
+      inner: p(`<b>${esc(fromName)}</b> invited you to <b>${esc(title)}</b>.`) + facts.html
+        + button(joinUrl, 'Join the Secret Santa')
+        + p("Once everyone has joined, names are drawn and you'll get an email telling you who you're buying for."),
+      footer: "If you weren't expecting this, you can ignore this email.",
+    }),
+  };
+}
+
+/** Tells one person who they're Secret Santa for. Sent to that person only. */
+export function buildSantaMatch({ title, giverName, recipientName, wish, budget, theme, eventDate, url, redraw = false }) {
+  const facts = santaFacts({ budget, theme, eventDate });
+  return {
+    subject: `${redraw ? 'New draw: ' : ''}You're Secret Santa for ${recipientName}`,
+    text: `Hi ${giverName},\n\n${redraw ? `Names for "${title}" were drawn again. ` : ''}In "${title}" you're Secret Santa for ${recipientName}.\n\n`
+      + `${wish ? `${recipientName} would like: ${wish}\n\n` : ''}${facts.text ? `${facts.text}\n\n` : ''}See it any time: ${url}\n\nKeep it a secret!`,
+    html: layout({
+      heading: `You're Secret Santa for ${esc(recipientName)}`,
+      inner: p(`Hi ${esc(giverName)},`)
+        + (redraw ? p(`Names for <b>${esc(title)}</b> were drawn again, so this replaces any earlier email.`) : '')
+        + p(`In <b>${esc(title)}</b> you're buying a gift for:`)
+        + `<p style="margin:0 0 16px;font:600 28px Georgia,'Times New Roman',serif;color:#0E3B2E">${esc(recipientName)}</p>`
+        + (wish ? p(`<b>${esc(recipientName)} would like:</b> ${esc(wish)}`) : '')
+        + facts.html
+        + button(url, 'Open in Wishfolio')
+        + p('Keep it a secret!'),
+      footer: 'Only you were sent this. Nobody else, not even the organizer, can see who you drew.',
+    }),
+  };
+}

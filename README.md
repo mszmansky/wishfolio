@@ -62,8 +62,22 @@ flowchart LR
 | `POST /lists/:id/photo`, `POST /lists/:id/photo/:pid/complete`, `DELETE /lists/:id/photo` | owners | list photo |
 | `POST /me/avatar`, `POST /me/avatar/:aid/complete`, `DELETE /me/avatar` | anyone | profile photo |
 | `DELETE /lists/:id/membership` | owners, buyers | leave a list |
-| `POST /join/:code` | anyone | open a share link |
+| `POST /join/:code` | anyone | open a share link (joins a Secret Santa before the draw) |
+| `POST /santas` | anyone | create a Secret Santa (name, budget, theme, date, notes); the creator organizes and takes part |
+| `PUT /lists/:id/wish` | Secret Santa people | what this person would like (optional) |
+| `POST /lists/:id/invites`, `DELETE /lists/:id/invites/:email` | organizer | email invitations |
+| `DELETE /lists/:id/people/:sub` | organizer | take someone out (undoes a draw) |
+| `PUT /lists/:id/exclusions` | organizer | pairs who can't draw each other (undoes a draw) |
+| `POST /lists/:id/draw`, `DELETE /lists/:id/draw` | organizer | draw names (`{ redraw: true }` to draw again) and email everyone; undo the draw |
 | `POST /link-details` | anyone | name, price and picture read from a product link |
+
+### Secret Santa
+
+A Secret Santa is a list with `kind: 'santa'` (code in `backend/src/lib/santa.mjs`). The draw matches the
+whole group at once with a randomized backtracking search, so it never dead-ends on the last person
+and reports impossible exclusions instead of producing a broken draw. Each match is a `MATCH#<giver>`
+record that is only ever read for that giver; no view, the organizer's included, contains anyone
+else's match.
 
 ## Deploying
 
