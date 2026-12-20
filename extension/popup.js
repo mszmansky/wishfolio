@@ -154,6 +154,8 @@ async function addForm() {
   const chosen = lists.some((l) => l.id === last) ? last : lists[0].id;
   show(`
     <form id="add-form" novalidate>
+      <label for="list" class="first">List</label>
+      <select id="list" name="list">${lists.map((l) => `<option value="${esc(l.id)}" ${l.id === chosen ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>
       <div class="top">
         <div class="pic">${gift.image ? `<img src="${esc(gift.image)}" alt="">` : GIFT}</div>
         <div class="grow">
@@ -165,8 +167,6 @@ async function addForm() {
         <div><label for="price">Price</label><input id="price" name="price" inputmode="decimal" placeholder="$" value="${esc(gift.price)}"></div>
         <div><label for="qty">How many</label><input id="qty" name="qty" type="number" min="1" max="99" value="1"></div>
       </div>
-      <label for="list">List</label>
-      <select id="list" name="list">${lists.map((l) => `<option value="${esc(l.id)}" ${l.id === chosen ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>
       <div class="row">
         <div><label for="priority">Priority</label>
           <select id="priority" name="priority"><option value="high">Most wanted</option><option value="normal" selected>Normal</option><option value="low">Nice to have</option></select></div>
