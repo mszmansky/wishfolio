@@ -1008,7 +1008,9 @@ function buyerCard(item) {
 function ownerDetailsHtml(list) {
   const groups = list.ownerDetails ?? [];
   if (!groups.length) return '';
-  const tiles = (g) => `<dl class="details">${g.details.map((dt) => `<div><dt>${esc(dt.label)}</dt><dd>${esc(dt.value)}</dd></div>`).join('')}</dl>`;
+  // Long values get a double- or triple-width tile instead of a taller one.
+  const span = (dt) => { const n = String(dt.value ?? '').length; return n > 90 ? ' class="w3"' : n > 32 ? ' class="w2"' : ''; };
+  const tiles = (g) => `<dl class="details">${g.details.map((dt) => `<div${span(dt)}><dt>${esc(dt.label)}</dt><dd>${esc(dt.value)}</dd></div>`).join('')}</dl>`;
   if (list.owners.length === 1) return tiles(groups[0]);
   return groups.map((g) => `<h2 class="details-name">${esc(g.name)}</h2>${tiles(g)}`).join('');
 }

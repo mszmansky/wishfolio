@@ -219,7 +219,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 8px 24px 64px; }
 .stat.gold b { color: var(--gold); }
 .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
-.details { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin: 22px 0 0; }
+.details { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); grid-auto-flow: row dense; gap: 12px; margin: 22px 0 0; container-type: inline-size; }
+/* Wide tiles span 2 or 3 columns, but only when the row has that many (so they never overflow). */
+@container (min-width: 352px) { .details .w2, .details .w3 { grid-column: span 2; } }
+@container (min-width: 534px) { .details .w3 { grid-column: span 3; } }
 .details div { background: var(--green-2); border: 1px solid var(--green-line); border-radius: 12px; padding: 10px 14px; min-width: 0; }
 .details-name { font: 700 22px/1.2 var(--serif); margin: 22px 0 -10px; }
 .details dt { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mint); }
