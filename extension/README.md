@@ -16,7 +16,7 @@ asks for `activeTab` (it can read the page you're on only when you click the but
 Safari extensions ship inside a small Mac app. Convert this folder with Xcode's tool:
 
 ```bash
-xcrun safari-web-extension-converter extension --project-location safari --app-name Wishfolio --bundle-identifier org.wishfolio.extension --macos-only --no-open --copy-resources
+xcrun safari-web-extension-converter extension --project-location safari --app-name Wishfolio --bundle-identifier org.wishfolio.extension --macos-only
 ```
 
 Then build and run the `Wishfolio` scheme in Xcode, and turn the extension on in Safari's settings.

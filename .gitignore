@@ -4,3 +4,6 @@ samconfig.toml
 frontend/config.js
 .DS_Store
 *.log
+
+# Xcode project made on the Mac by safari-web-extension-converter
+safari/
