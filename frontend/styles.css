@@ -380,6 +380,6 @@ dialog::backdrop { background: rgba(5, 25, 19, 0.7); }
 .add-pic img { width: 100%; height: 100%; object-fit: contain; }
 .add-pic svg { width: 40px; height: 40px; stroke: currentColor; }
 .add-page .actions { justify-content: flex-end; }
-.add-page .btn-ghost { color: var(--ink); border-color: #D9CFB8; }
+.add-page .btn-ghost, .add-done .btn-ghost { color: var(--ink); border-color: #D9CFB8; }
 .add-done .actions { justify-content: center; gap: 12px; }
 @media (max-width: 520px) { .add-page { padding: 18px; } .add-pic { flex-basis: 80px; height: 80px; } }
