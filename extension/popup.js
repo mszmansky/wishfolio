@@ -6,19 +6,22 @@ const APP = 'https://wishfolio.org';
 const ext = globalThis.browser?.tabs ? globalThis.browser : globalThis.chrome;
 
 // Runs inside the product page. Only reads it; returns plain text values.
+// No per-shop rules: first the standard product tags shops publish for search engines and sharing
+// (schema.org data, microdata, Open Graph), then what the page visibly shows: the biggest picture
+// and the most prominent price near the top.
 function readGift() {
   const clean = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
   const meta = (sel) => clean(document.querySelector(sel)?.getAttribute('content'));
   const num = (s) => { const m = /\d[\d,]*(?:\.\d{1,2})?/.exec(String(s ?? '').replace(/\s/g, '')); return m ? m[0].replace(/,/g, '') : ''; };
   const abs = (u) => { try { return u ? new URL(u, location.href).href : ''; } catch { return ''; } };
+  const real = (u) => (u && !u.startsWith('data:') ? u : '');
 
-  // Structured product data (most shops have it).
+  // 1. Standard product data.
   let product = null;
   const visit = (node) => {
     if (!node || typeof node !== 'object' || product) return;
     if (Array.isArray(node)) { node.forEach(visit); return; }
-    const type = [].concat(node['@type'] ?? []).join(' ');
-    if (/\bProduct\b/i.test(type)) { product = node; return; }
+    if (/\bProduct\b/i.test([].concat(node['@type'] ?? []).join(' '))) { product = node; return; }
     visit(node['@graph']);
   };
   for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
@@ -26,21 +29,50 @@ function readGift() {
   }
   const offer = product && [].concat(product.offers ?? [])[0];
   const ldImage = product && [].concat(product.image ?? [])[0];
+  const micro = document.querySelector('[itemtype*="schema.org/Product" i]');
 
-  // Amazon's own page parts.
-  const amzImg = document.querySelector('#landingImage, #imgBlkFront, #ebooksImgBlkFront');
-  const amzPrice = document.querySelector('#corePrice_feature_div .a-offscreen, #corePriceDisplay_desktop_feature_div .a-offscreen, .a-price .a-offscreen, #price');
+  // 2. What the page shows. Only things a person can see, near the top of the page.
+  const top = window.innerHeight * 1.6;
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && r.top + scrollY < top && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05;
+  };
+  const heading = [...document.querySelectorAll('h1')].find(shown);
 
-  const name = clean(product?.name) || clean(document.querySelector('#productTitle')?.textContent);
+  let bigImage = '';
+  let bestArea = 200 * 200;
+  for (const img of document.images) {
+    if (!shown(img)) continue;
+    const r = img.getBoundingClientRect();
+    const area = r.width * r.height;
+    if (area > bestArea && r.width < innerWidth * 0.95) { bestArea = area; bigImage = real(img.currentSrc || img.src); }
+  }
+
+  // The price shown largest near the top (and nearest the product name on a tie).
+  const PRICE = /^(?:now|sale|price|our price|from)?:?\s*[$£€]\s?\d[\d,]*(?:\.\d{2})?$/i;
+  let shownPrice = '';
+  let best = -1;
+  for (const el of document.querySelectorAll('span, div, p, ins, strong, b, bdi, data, [itemprop="price"]')) {
+    const t = clean(el.innerText);
+    if (t.length > 24 || !PRICE.test(t) || el.closest('del, s, strike, [class*="was" i], [class*="strike" i], [class*="old" i]') || !shown(el)) continue;
+    const size = parseFloat(getComputedStyle(el).fontSize) || 0;
+    const near = heading ? Math.abs(el.getBoundingClientRect().top - heading.getBoundingClientRect().top) : 0;
+    const score = size * 1000 - near;
+    if (score > best) { best = score; shownPrice = num(t); }
+  }
+
+  const name = clean(product?.name) || clean(micro?.querySelector('[itemprop="name"]')?.textContent)
+    || meta('meta[property="og:title"]') || clean(heading?.innerText);
   const price = num(offer?.price ?? offer?.lowPrice ?? offer?.priceSpecification?.price)
+    || num(micro?.querySelector('[itemprop="price"]')?.getAttribute('content'))
     || num(meta('meta[property="product:price:amount"]') || meta('meta[property="og:price:amount"]'))
-    || num(document.querySelector('[itemprop="price"]')?.getAttribute('content'))
-    || num(amzPrice?.textContent);
-  const image = abs(amzImg?.getAttribute('data-old-hires') || amzImg?.getAttribute('src'))
-    || abs(typeof ldImage === 'string' ? ldImage : ldImage?.url ?? ldImage?.contentUrl);
-  const title = meta('meta[property="og:title"]') || clean(document.title);
+    || shownPrice;
+  const image = real(abs(typeof ldImage === 'string' ? ldImage : ldImage?.url ?? ldImage?.contentUrl))
+    || bigImage
+    || real(abs(meta('meta[property="og:image"]') || meta('meta[name="twitter:image"]')));
   const url = document.querySelector('link[rel="canonical"]')?.href || location.href;
-  return { url, name, price, image: image.startsWith('data:') ? '' : image, title };
+  return { url, name, price, image, title: clean(document.title) };
 }
 
 async function addCurrentPage() {

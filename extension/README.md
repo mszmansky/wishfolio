@@ -2,8 +2,9 @@
 
 A toolbar button that adds the gift on the current page to a Wishfolio list.
 
-Clicking it reads the product's name, price and picture from the page (structured product data,
-Amazon's page parts, or the shop's share tags), then opens `https://wishfolio.org/add` in a small
+Clicking it reads the product's name, price and picture from the page, with no rules for particular
+shops: first the standard product tags shops publish (schema.org data, microdata, Open Graph), then
+what the page visibly shows (the biggest picture and the most prominent price near the top). It then opens `https://wishfolio.org/add` in a small
 window with those filled in. You pick the list and press **Add gift**. Anything the page didn't
 give is looked up from the link, like pasting a link in Wishfolio.
 
