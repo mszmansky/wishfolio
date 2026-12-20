@@ -180,8 +180,14 @@ function offerPrice(offers) {
 }
 
 /** Name, price and picture from a product page's HTML. Pure; unit tested. */
+// Shops that block automated visitors answer with a "prove you're human" page instead of the
+// product. Its title would otherwise become the gift's name.
+const BOT_CHECK = /robot or human|are you a (?:robot|human)|verify (?:you are|you're) (?:a )?human|access denied|just a moment|attention required|pardon our interruption|captcha|security check|request blocked|unusual traffic/i;
+
 export function extractDetails(html, baseUrl) {
   const head = html.slice(0, 1_500_000);
+  const pageTitle = text(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1]);
+  if (pageTitle && BOT_CHECK.test(pageTitle) && !jsonLdProducts(head).length) return { name: null, price: null, imageUrl: null };
   const metas = [...head.matchAll(/<meta\b[^>]*>/gi)].map((m) => attrs(m[0]));
   const meta = (...keys) => {
     for (const k of keys) {

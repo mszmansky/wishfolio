@@ -143,3 +143,11 @@ test('the front cover wins even when the back cover repeats the name more often'
   // A "backpack" is not a back view.
   assert.equal(extractDetails('<title>Hiking Backpack</title><img src="/p/hiking-backpack.jpg" alt="Hiking backpack" width="600">', 'https://s.com/').imageUrl, 'https://s.com/p/hiking-backpack.jpg');
 });
+
+test('a shop\'s "robot or human?" page gives no details instead of a bogus name', async () => {
+  const { extractDetails } = await import('../src/lib/link-reader.mjs');
+  for (const title of ['Robot or human?', 'Access Denied', 'Just a moment...', 'Pardon Our Interruption']) {
+    assert.deepEqual(extractDetails(`<html><head><title>${title}</title><meta property="og:image" content="/logo.png"></head><body>Press &amp; hold</body></html>`, 'https://www.walmart.com/ip/x/1'), { name: null, price: null, imageUrl: null });
+  }
+  assert.equal(extractDetails('<html><head><title>Drill Kit - Walmart.com</title></head></html>', 'https://www.walmart.com/ip/x/1').name, 'Drill Kit - Walmart.com');
+});
