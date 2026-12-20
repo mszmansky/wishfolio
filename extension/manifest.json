@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Wishfolio",
   "short_name": "Wishfolio",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Add the gift on this page to a Wishfolio list.",
   "homepage_url": "https://wishfolio.org",
   "icons": {

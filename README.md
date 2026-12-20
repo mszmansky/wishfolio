@@ -75,8 +75,8 @@ flowchart LR
 
 `extension/` is a Manifest V3 web extension (Safari first; Chrome and Edge load it as is). Its toolbar
 button reads the product's name, price and picture from the current page and opens
-`/add?url=&name=&price=&image=&title=` on the site in a small window, where you pick the list. The
-window is the site itself, so the extension needs no sign-in of its own. See `extension/README.md`.
+`/add?url=&name=&price=&image=&title=` on the site in a tab next to the shop's tab, where you pick the list. The
+tab is the site itself, so the extension needs no sign-in of its own. See `extension/README.md`.
 
 ### Secret Santa
 

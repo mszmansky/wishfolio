@@ -1554,7 +1554,7 @@ async function renderAdd() {
 
 function closeAddWindow() {
   window.close();
-  // A window the browser won't let a page close: go to My lists instead.
+  // A tab the browser won't let a page close: go to My lists instead.
   setTimeout(() => navigate('/', { replace: true }), 300);
 }
 
