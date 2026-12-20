@@ -220,13 +220,8 @@ Resources:
       DefaultRouteSettings:
         ThrottlingBurstLimit: 50
         ThrottlingRateLimit: 20
-      CorsConfiguration:
-        AllowOrigins:   # the website calls the API through its own address (/api); this is for local development
-          - !Ref DevOrigin
-        AllowHeaders: [authorization, content-type]
-        AllowCredentials: true
-        AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
-        MaxAge: 600
+      # No CorsConfiguration: the function answers CORS itself (local development and the browser
+      # extension); API Gateway's would replace the function's headers.
 
   ApiFunction:
     Type: AWS::Serverless::Function
@@ -238,6 +233,7 @@ Resources:
           COGNITO_USER_POOL_ID: !Ref UserPool
           COGNITO_CLIENT_ID: !Ref UserPoolClient
           STAY_SIGNED_IN_DAYS: !Ref StaySignedInDays
+          DEV_ORIGIN: !Ref DevOrigin
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - S3CrudPolicy: { BucketName: !Ref FilesBucket }

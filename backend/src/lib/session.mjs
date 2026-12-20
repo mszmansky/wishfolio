@@ -7,6 +7,10 @@
 //   POST /auth/verify  { email, code, flow, session }     checks the code; sets the cookie
 //   POST /auth/refresh                                    new tokens from the cookie (204-free: 200 or 401)
 //   POST /auth/signout                                    ends the sign-in and clears the cookie
+//
+// The browser extension can't use the website's cookie, so it sends { client: 'extension' }: it gets
+// the refresh token in the response body, keeps it in the extension's own storage, and sends it
+// back as { client: 'extension', refreshToken } to refresh or sign out. No cookie is set for it.
 
 import { HttpError } from './auth.mjs';
 
@@ -57,6 +61,9 @@ export function createSessionRoutes({ cognito, clientId, days = 90 }) {
   const tokens = (r) => ({ idToken: r.IdToken, accessToken: r.AccessToken, expiresIn: r.ExpiresIn ?? 3600 });
   const withCookie = (body, refreshToken) => ({ status: 200, body, cookies: [sessionCookie(refreshToken, maxAge)] });
   const clear = [sessionCookie('', 0)];
+  const signedIn = (body, r) => (body.client === 'extension'
+    ? { status: 200, body: { ...tokens(r), refreshToken: r.RefreshToken } }
+    : withCookie(tokens(r), r.RefreshToken));
 
   async function signInCode(email) {
     const r = await call('InitiateAuth', { AuthFlow: 'USER_AUTH', AuthParameters: { USERNAME: email, PREFERRED_CHALLENGE: 'EMAIL_OTP' } });
@@ -93,7 +100,7 @@ export function createSessionRoutes({ cognito, clientId, days = 90 }) {
         const confirmed = await call('ConfirmSignUp', { Username: email, ConfirmationCode: code });
         if (confirmed.Session) {
           const r = await call('InitiateAuth', { AuthFlow: 'USER_AUTH', AuthParameters: { USERNAME: email }, Session: confirmed.Session });
-          if (r.AuthenticationResult) return withCookie(tokens(r.AuthenticationResult), r.AuthenticationResult.RefreshToken);
+          if (r.AuthenticationResult) return signedIn(body, r.AuthenticationResult);
         }
         // Confirmed but not signed in (rare): one more code finishes it.
         return { status: 202, body: { email, ...(await signInCode(email)), message: 'Your email is confirmed. We sent one more code to finish signing in.' } };
@@ -102,12 +109,22 @@ export function createSessionRoutes({ cognito, clientId, days = 90 }) {
       const r = await call('RespondToAuthChallenge', {
         ChallengeName: 'EMAIL_OTP', Session: body.session, ChallengeResponses: { USERNAME: email, EMAIL_OTP_CODE: code },
       });
-      if (r.AuthenticationResult) return withCookie(tokens(r.AuthenticationResult), r.AuthenticationResult.RefreshToken);
+      if (r.AuthenticationResult) return signedIn(body, r.AuthenticationResult);
       // A wrong code: Cognito hands back a new session for another try.
       throw Object.assign(new HttpError(400, "That code isn't right. Check the email and try again.", 'bad_code'), { session: r.Session });
     },
 
     async refresh(body, event) {
+      if (body.client === 'extension') {
+        if (typeof body.refreshToken !== 'string' || !body.refreshToken) return { status: 401, body: { error: 'Not signed in' } };
+        try {
+          const r = await call('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', AuthParameters: { REFRESH_TOKEN: body.refreshToken } });
+          return { status: 200, body: tokens(r.AuthenticationResult) };
+        } catch (e) {
+          if (e instanceof HttpError && e.status === 400) return { status: 401, body: { error: 'Your sign-in has ended. Please sign in again.' } };
+          throw e;
+        }
+      }
       // A device signed in before cookies were used sends its stored refresh token once to move it into the cookie.
       const fromCookie = readCookie(event);
       const rt = fromCookie || (typeof body.refreshToken === 'string' ? body.refreshToken : '');
@@ -123,7 +140,11 @@ export function createSessionRoutes({ cognito, clientId, days = 90 }) {
       }
     },
 
-    async signout(_body, event) {
+    async signout(body, event) {
+      if (body.client === 'extension') {
+        if (typeof body.refreshToken === 'string' && body.refreshToken) await call('RevokeToken', { Token: body.refreshToken }).catch(() => {});
+        return { status: 204 };
+      }
       const rt = readCookie(event);
       if (rt) await call('RevokeToken', { Token: rt }).catch(() => {});
       return { status: 204, cookies: clear };

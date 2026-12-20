@@ -449,3 +449,21 @@ test('bulk: change some fields on several gifts, remove several, move several', 
   r = await w.sarah('POST', `/lists/${w.listId}/items-bulk`, { ids: [book], action: 'remove' });
   assert.equal(r.body.items.length, 0);
 });
+
+test('CORS: the extension and local development get headers; other sites get none', async () => {
+  const { createApi } = await import('../src/lib/api.mjs');
+  const { setup } = await import('./helpers.mjs');
+  const ctx = setup();
+  const handler = createApi({ repo: ctx.repo, verify: async () => ({ sub: 'x', email: 'x@y.co' }), devOrigin: 'http://localhost:8080' });
+  const ev = (origin, method = 'OPTIONS') => ({ rawPath: '/api/me', requestContext: { http: { method } }, headers: origin ? { origin } : {} });
+  let r = await handler(ev('safari-web-extension://3F2A-11BC'));
+  assert.equal(r.statusCode, 204);
+  assert.equal(r.headers['access-control-allow-origin'], 'safari-web-extension://3F2A-11BC');
+  assert.equal(r.headers['access-control-allow-credentials'], undefined);
+  r = await handler(ev('http://localhost:8080', 'GET'));
+  assert.equal(r.headers['access-control-allow-credentials'], 'true');
+  r = await handler(ev('https://evil.example'));
+  assert.equal(r.headers['access-control-allow-origin'], undefined);
+  r = await handler(ev(null, 'GET'));
+  assert.equal(r.statusCode, 200);
+});

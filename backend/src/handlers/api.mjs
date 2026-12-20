@@ -19,6 +19,7 @@ export const handler = createApi({
   verify: createCognitoVerifier({ region: env.AWS_REGION, userPoolId: env.COGNITO_USER_POOL_ID, clientId: env.COGNITO_CLIENT_ID }),
   mailer: createSesMailer({ from: env.SENDER_EMAIL, configurationSet: env.SES_CONFIGURATION_SET }),
   appUrl: env.APP_URL,
+  devOrigin: env.DEV_ORIGIN,
   readLink: createLinkReader(),
   files: env.FILES_BUCKET ? createS3Files({ bucket: env.FILES_BUCKET }) : undefined,
   session: createSessionRoutes({ cognito, clientId: env.COGNITO_CLIENT_ID, days: Number(env.STAY_SIGNED_IN_DAYS) || 90 }),

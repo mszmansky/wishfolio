@@ -144,7 +144,7 @@ function route(method, path) {
  * @param {object} [deps.session]   the sign-in routes (session.mjs); they need no ID token
  * @param {Function} [deps.now]
  */
-export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, session, now = () => new Date() }) {
+export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, session, devOrigin = '', now = () => new Date() }) {
   const iso = () => now().toISOString();
   const santa = createSanta({
     repo, mailer, appUrl, iso, newShareCode, sharePk,
@@ -782,13 +782,31 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     },
   };
 
+  // CORS is answered here, not by API Gateway: the website calls the API from its own address
+  // (wishfolio.org/api) and needs none; local development (devOrigin, with the cookie) and the
+  // browser extension (its own extension address, with a bearer token, no cookie) do.
+  const EXTENSION = /^(safari-web-extension|chrome-extension|moz-extension):\/\/[A-Za-z0-9-]+$/;
+  function cors(event) {
+    const origin = event.headers?.origin ?? event.headers?.Origin;
+    if (!origin) return {};
+    const common = { 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS', 'access-control-max-age': '600', vary: 'origin' };
+    if (devOrigin && origin === devOrigin) return { ...common, 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' };
+    if (EXTENSION.test(origin)) return { ...common, 'access-control-allow-origin': origin };
+    return {};
+  }
+
   return async function handler(event) {
+    const res = await handle(event);
+    return { ...res, headers: { ...res.headers, ...cors(event) } };
+  };
+
+  async function handle(event) {
     const method = event.requestContext?.http?.method ?? event.httpMethod;
     // The website calls the API at wishfolio.org/api/... (through CloudFront); the API's own
     // address has no /api in front.
     const path = (event.rawPath ?? event.path ?? '/').replace(/^\/api(?=\/|$)/, '') || '/';
     try {
-      // CORS preflight: the catch-all route sends OPTIONS here; API Gateway adds the CORS headers.
+      // CORS preflight: the catch-all route sends OPTIONS here; cors() adds the headers.
       if (method === 'OPTIONS') return respond(204);
       let body = {};
       if (event.body) {
@@ -816,7 +834,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       console.error(e);
       return respond(500, { error: 'Something went wrong. Please try again.' });
     }
-  };
+  }
 }
 
 function respond(status, body, cookies) {

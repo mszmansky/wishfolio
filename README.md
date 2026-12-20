@@ -74,9 +74,11 @@ flowchart LR
 ### Browser extension
 
 `extension/` is a Manifest V3 web extension (Safari first; Chrome and Edge load it as is). Its toolbar
-button reads the product's name, price and picture from the current page and opens
-`/add?url=&name=&price=&image=&title=` on the site in a tab next to the shop's tab, where you pick the list. The
-tab is the site itself, so the extension needs no sign-in of its own. See `extension/README.md`.
+button opens a small panel that reads the product's name, price and picture from the current page
+(standard product tags, then what the page visibly shows; no per-shop rules) and adds it to a list.
+The panel signs in with the email code and keeps its own 90-day sign-in (`client: 'extension'` on the
+`/auth` routes). The API function answers CORS itself for extension addresses and `DevOrigin`. See
+`extension/README.md`. (`/add?url=…` on the site is the same form as a page, for links and bookmarks.)
 
 ### Secret Santa
 

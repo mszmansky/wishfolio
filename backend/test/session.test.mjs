@@ -118,3 +118,30 @@ test('the rest of the API still needs an ID token, with or without /api in front
   assert.equal((await get('/api/me', 'Bearer mike|mike@example.com')).statusCode, 200);
   assert.equal((await get('/me', 'Bearer mike|mike@example.com')).statusCode, 200);
 });
+
+test('the browser extension signs in without a cookie and refreshes with its own token', async () => {
+  const { createSessionRoutes } = await import('../src/lib/session.mjs');
+  const calls = [];
+  const cognito = { call: async (action, input) => {
+    calls.push(action);
+    if (action === 'InitiateAuth' && input.AuthFlow === 'REFRESH_TOKEN_AUTH') {
+      if (input.AuthParameters.REFRESH_TOKEN !== 'rt-1') throw Object.assign(new Error('x'), { name: 'NotAuthorizedException', message: 'Refresh Token has expired' });
+      return { AuthenticationResult: { IdToken: 'id-2', AccessToken: 'ac-2', ExpiresIn: 3600 } };
+    }
+    if (action === 'RespondToAuthChallenge') return { AuthenticationResult: { IdToken: 'id-1', AccessToken: 'ac-1', RefreshToken: 'rt-1', ExpiresIn: 3600 } };
+    return {};
+  } };
+  const s = createSessionRoutes({ cognito, clientId: 'c' });
+  const v = await s.verify({ client: 'extension', email: 'a@b.co', code: '123456', flow: 'signin', session: 'S' });
+  assert.equal(v.body.refreshToken, 'rt-1');
+  assert.equal(v.cookies, undefined);
+  const r = await s.refresh({ client: 'extension', refreshToken: 'rt-1' }, { headers: {} });
+  assert.deepEqual([r.status, r.body.idToken, r.cookies], [200, 'id-2', undefined]);
+  assert.equal((await s.refresh({ client: 'extension', refreshToken: 'old' }, { headers: {} })).status, 401);
+  const out = await s.signout({ client: 'extension', refreshToken: 'rt-1' }, { headers: {} });
+  assert.deepEqual([out.status, out.cookies, calls.at(-1)], [204, undefined, 'RevokeToken']);
+  // The website still gets the cookie, not the token.
+  const w = await s.verify({ email: 'a@b.co', code: '123456', flow: 'signin', session: 'S' });
+  assert.equal(w.body.refreshToken, undefined);
+  assert.match(w.cookies[0], /^wf_session=rt-1;/);
+});
