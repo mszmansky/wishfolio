@@ -16,8 +16,9 @@ const $toast = document.getElementById('toast');
 
 let me = null; // { profile, lists } once signed in
 let listCache = null; // the list page's last API response
-let filter = 'all';
+
 let shownIds = []; // gifts the filters leave showing (Select all picks only these)
+let filterOpen = false; // the filter panel under the funnel button
 let selecting = false;          // choosing gifts for a bulk change (owners)
 const selected = new Set();     // ids of the chosen gifts
 
@@ -34,6 +35,7 @@ const DETAIL_LABELS = ['Favorite color', 'Shirt size', 'Pant size', 'Shoe size',
 const OCCASIONS = ['Birthday', 'Wedding', 'Baby shower', 'Bridal shower', 'Christmas', 'Graduation', 'Anniversary', 'Housewarming'];
 
 const ICON = {
+  funnel: '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M2 3h12l-4.6 5.4v4.1L6.6 14V8.4L2 3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
   mail: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
   gift: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>',
   plus: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
@@ -93,6 +95,14 @@ function closeMenus() {
 }
 document.addEventListener('click', closeMenus);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+// The filter panel closes on a click outside it or on Escape.
+function closeFilterPanel() {
+  if (!filterOpen) return;
+  filterOpen = false;
+  if (listCache && location.pathname.startsWith('/list/')) renderList(listCache);
+}
+document.addEventListener('click', (e) => { if (filterOpen && !e.target.closest?.('.filter-wrap, dialog')) closeFilterPanel(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && filterOpen && !document.querySelector('dialog[open]')) closeFilterPanel(); });
 
 // ---------- API ----------
 async function api(method, path, body, retried = false) {
@@ -1072,6 +1082,73 @@ function priceBounds(f) {
   return [Number(m[1]) || null, m[2] ? (Number(m[1]) === 0 ? Number(m[2]) - 0.01 : Number(m[2])) : null];
 }
 
+function categoryCounts(items) {
+  const m = new Map();
+  for (const i of items) if (i.category) m.set(i.category, (m.get(i.category) ?? 0) + 1);
+  return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([value, count]) => ({ value, count }));
+}
+
+const PRICE_CHOICES = [['any', 'Any price'], ['0-25', 'Under $25'], ['25-50', '$25 – $50'], ['50-100', '$50 – $100'], ['100-250', '$100 – $250'], ['250-', '$250 and up'], ['custom', 'Custom range']];
+const SHOW_CHOICES = [['all', 'All gifts'], ['open', 'Available'], ['mine', 'Reserved by me']];
+const money0 = (n) => `$${Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+
+function applyGiftFilters(items, f, { owner, cats }) {
+  let out = items;
+  if (!owner && f.show === 'open') out = out.filter((i) => !i.removed && i.left > 0);
+  if (!owner && f.show === 'mine') out = out.filter((i) => i.mine);
+  const [lo, hi] = priceBounds(f);
+  if (lo != null || hi != null) out = out.filter((i) => i.price != null && (lo == null || i.price >= lo) && (hi == null || i.price <= hi));
+  const known = new Set(cats.map((c) => c.value));
+  const picked = (f.cats ?? []).filter((c) => known.has(c));
+  if (picked.length) out = out.filter((i) => picked.includes(i.category));
+  if (f.top) out = out.filter((i) => i.priority === 'high');
+  return out;
+}
+
+// One chip per filter that's on; key says what removing it clears.
+function activeFilterChips(f, { owner, cats }) {
+  const chips = [];
+  if (!owner && f.show && f.show !== 'all') chips.push({ key: 'show', label: SHOW_CHOICES.find(([v]) => v === f.show)?.[1] ?? '' });
+  const [lo, hi] = priceBounds(f);
+  if (lo != null || hi != null) {
+    const preset = PRICE_CHOICES.find(([v]) => v === f.price && v !== 'custom');
+    chips.push({ key: 'price', label: preset ? preset[1] : lo != null && hi != null ? `${money0(lo)} – ${money0(hi)}` : lo != null ? `${money0(lo)} and up` : `Up to ${money0(hi)}` });
+  }
+  const known = new Set(cats.map((c) => c.value));
+  for (const c of f.cats ?? []) if (known.has(c)) chips.push({ key: `cat:${encodeURIComponent(c)}`, label: c });
+  if (f.top) chips.push({ key: 'top', label: 'Most wanted' });
+  return chips;
+}
+
+function filterPanelHtml(f, { owner, cats, matching, total }) {
+  const radio = (name, value, choices) => choices.map(([v, l]) => `<label class="fp-opt"><input type="radio" name="fp-${name}" data-f="${name}" value="${v}" ${(value || choices[0][0]) === v ? 'checked' : ''}><span>${l}</span></label>`).join('');
+  const picked = new Set(f.cats ?? []);
+  return `<div class="filter-panel" role="dialog" aria-label="Filter gifts">
+    <div class="fp-body">
+      ${owner ? '' : `<section><h3>Show</h3><div class="fp-list">${radio('show', f.show, SHOW_CHOICES)}</div></section>`}
+      <section><h3>Price</h3><div class="fp-list">${radio('price', f.price, PRICE_CHOICES)}</div>
+        ${f.price === 'custom' ? `<div class="fp-range"><input data-f="min" inputmode="decimal" placeholder="$ lowest" aria-label="Lowest price" value="${esc(f.min ?? '')}"><span aria-hidden="true">–</span><input data-f="max" inputmode="decimal" placeholder="$ highest" aria-label="Highest price" value="${esc(f.max ?? '')}"></div>` : ''}</section>
+      ${cats.length ? `<section><h3>Category</h3><div class="fp-list fp-scroll">${cats.map((c) => `<label class="fp-opt"><input type="checkbox" data-f="cats" value="${esc(c.value)}" ${picked.has(c.value) ? 'checked' : ''}><span>${esc(c.value)}</span><span class="fp-n">${c.count}</span></label>`).join('')}</div></section>` : ''}
+      <section><label class="fp-opt"><input type="checkbox" data-f="top" ${f.top ? 'checked' : ''}><span>Most wanted only</span></label></section>
+    </div>
+    <div class="fp-foot"><span class="fp-match">${matching === total ? `${total} ${total === 1 ? 'gift' : 'gifts'}` : `${matching} of ${total} ${total === 1 ? 'gift' : 'gifts'}`}</span>
+      <span class="fp-buttons"><button type="button" class="btn btn-line btn-small" data-filter-clear>Clear all</button>
+      <button type="button" class="btn btn-dark btn-small" data-filter-done>Done</button></span></div>
+  </div>`;
+}
+
+function readFilterPanel(panel) {
+  const radio = (name) => panel.querySelector(`[data-f="${name}"]:checked`)?.value;
+  const out = {
+    show: radio('show'),
+    price: radio('price'),
+    cats: [...panel.querySelectorAll('[data-f="cats"]:checked')].map((cb) => cb.value),
+    top: panel.querySelector('[data-f="top"]').checked,
+  };
+  if (out.price === 'custom') { out.min = panel.querySelector('[data-f="min"]')?.value.trim() ?? ''; out.max = panel.querySelector('[data-f="max"]')?.value.trim() ?? ''; }
+  return out;
+}
+
 function renderList(view) {
   if (view.kind === 'santa') return renderSanta(view);
   listCache = view;
@@ -1088,31 +1165,14 @@ function renderList(view) {
     const open = live.filter((i) => i.left > 0).length;
     stats = `<div class="stat"><b>${live.length}</b><span>${live.length === 1 ? 'gift' : 'gifts'}</span></div>
       <div class="stat gold"><b>${open}</b><span>still open</span></div>`;
-    if (filter === 'open') items = items.filter((i) => !i.removed && i.left > 0);
-    if (filter === 'mine') items = items.filter((i) => i.mine);
   }
-  // Price, category and Most wanted filters (both owners and shoppers), remembered per list.
+  // Filters (funnel button by the … menu), remembered per list on this device.
   const f = giftFilters(list.id);
-  const before = items.length;
-  const cats = [...new Set(view.items.map((i) => i.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const [lo, hi] = priceBounds(f);
-  if (lo != null || hi != null) items = items.filter((i) => i.price != null && (lo == null || i.price >= lo) && (hi == null || i.price <= hi));
-  if (f.cat && cats.includes(f.cat)) items = items.filter((i) => (i.category || '') === f.cat);
-  if (f.top) items = items.filter((i) => i.priority === 'high');
-  const filtering = items.length !== before || lo != null || hi != null || (f.cat && cats.includes(f.cat)) || f.top;
+  const cats = categoryCounts(view.items);
+  const all = owner ? view.items : view.items.filter((i) => !i.removed);
+  items = applyGiftFilters(items, f, { owner, cats });
   shownIds = items.map((i) => i.id);
-  const priceOpt = (v, label) => `<option value="${v}" ${f.price === v ? 'selected' : ''}>${label}</option>`;
-  const filterBar = view.items.length ? `
-    <div class="filter-bar" role="group" aria-label="Filter gifts">
-      <label class="sr-only" for="flt-price">Price</label>
-      <select id="flt-price" class="flt">${priceOpt('any', 'Any price')}${priceOpt('0-25', 'Under $25')}${priceOpt('25-50', '$25 – $50')}${priceOpt('50-100', '$50 – $100')}${priceOpt('100-250', '$100 – $250')}${priceOpt('250-', '$250 and up')}${priceOpt('custom', 'Custom range…')}</select>
-      ${f.price === 'custom' ? `<span class="flt-range"><label class="sr-only" for="flt-min">Lowest price</label><input id="flt-min" class="flt" inputmode="decimal" placeholder="$ min" value="${esc(f.min ?? '')}">
-        <span aria-hidden="true">–</span><label class="sr-only" for="flt-max">Highest price</label><input id="flt-max" class="flt" inputmode="decimal" placeholder="$ max" value="${esc(f.max ?? '')}"></span>` : ''}
-      ${cats.length ? `<label class="sr-only" for="flt-cat">Category</label><select id="flt-cat" class="flt"><option value="">All categories</option>${cats.map((c) => `<option ${f.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
-      <button type="button" class="chip" id="flt-top" aria-pressed="${!!f.top}">Most wanted</button>
-      ${filtering ? `<span class="flt-count">${items.length} of ${view.items.filter((i) => owner || !i.removed).length}</span><button type="button" class="linkish" id="flt-clear">Clear</button>` : ''}
-    </div>` : '';
-  const chip = (key, label) => `<button type="button" class="chip" data-filter="${key}" aria-pressed="${filter === key}">${label}</button>`;
+  const active = activeFilterChips(f, { owner, cats });
 
   $main.innerHTML = `
     ${list.photoUrl ? (list.photoFrame?.mode === 'fill'
@@ -1132,9 +1192,13 @@ function renderList(view) {
       ${owner
     ? `<div class="hero-actions"><button type="button" class="btn btn-gold" id="add">${ICON.plus}Add gift</button>
          ${items.length ? `<button type="button" class="btn btn-ghost" id="select" aria-pressed="${selecting}">${selecting ? 'Done' : 'Select'}</button>` : ''}</div>`
-    : `<div class="chips" role="group" aria-label="Show">${chip('all', 'All gifts')}${chip('open', 'Available')}${chip('mine', 'Reserved by me')}</div>`}
+    : '<div></div>'}
       <div class="toolbar-end">
       ${owner ? `<button type="button" class="icon-btn" id="share" title="Share" aria-label="Share">${ICON.shareDots}</button>` : ''}
+      ${view.items.length ? `<div class="filter-wrap">
+        <button type="button" class="icon-btn filter-btn${active.length ? ' on' : ''}" id="filter-btn" title="Filter" aria-label="Filter${active.length ? ` (${active.length} on)` : ''}" aria-haspopup="dialog" aria-expanded="${filterOpen}">${ICON.funnel}${active.length ? `<span class="filter-count">${active.length}</span>` : ''}</button>
+        ${filterOpen ? filterPanelHtml(f, { owner, cats, matching: items.length, total: all.length }) : ''}
+      </div>` : ''}
       <div class="account">
         <button type="button" class="icon-btn" id="list-menu" aria-label="More" aria-haspopup="menu" aria-expanded="false">${ICON.more}</button>
         <div class="menu" role="menu" hidden>
@@ -1146,10 +1210,10 @@ function renderList(view) {
       </div>
       </div>
     </div>
-    ${filterBar}
+    ${active.length ? `<div class="filter-chips">${active.map((c) => `<span class="chip-tag"><span>${esc(c.label)}</span><button type="button" class="chip-x" data-unfilter="${c.key}" aria-label="Remove ${esc(c.label)}" title="Remove">×</button></span>`).join('')}<button type="button" class="linkish" data-filter-clear>Clear all</button></div>` : ''}
     ${items.length
     ? groupedGifts(items, owner ? ownerCard : buyerCard, list.id)
-    : `<p class="empty">${filtering && before ? 'No gifts match.' : owner ? 'No gifts yet.' : filter === 'all' ? 'No gifts on this list yet.' : 'Nothing here.'}</p>`}
+    : `<p class="empty">${active.length && all.length ? 'No gifts match.' : owner ? 'No gifts yet.' : 'No gifts on this list yet.'}</p>`}
     ${owner && items.length && !selecting ? `<div class="list-foot"><button type="button" class="btn btn-gold" data-add>${ICON.plus}Add gift</button></div>` : ''}
     ${owner && selecting ? `<div class="bulk-bar" role="region" aria-label="Selected gifts">
       <span class="bulk-count" aria-live="polite">${selected.size} selected</span>
@@ -1218,18 +1282,34 @@ function bindList(view) {
       catch (err) { toast(err.message, { error: true }); }
     }
   });
-  $main.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.filter; renderList(view); }));
-  const setF = (patch) => { saveGiftFilters(list.id, { ...giftFilters(list.id), ...patch }); renderList(view); };
-  $main.querySelector('#flt-price')?.addEventListener('change', (e) => setF({ price: e.target.value }));
-  $main.querySelector('#flt-cat')?.addEventListener('change', (e) => setF({ cat: e.target.value }));
-  $main.querySelector('#flt-top')?.addEventListener('click', () => setF({ top: !giftFilters(list.id).top }));
-  $main.querySelector('#flt-clear')?.addEventListener('click', () => { filter = 'all'; saveGiftFilters(list.id, {}); renderList(view); });
-  for (const id of ['flt-min', 'flt-max']) {
-    $main.querySelector(`#${id}`)?.addEventListener('change', (e) => {
-      setF({ [id === 'flt-min' ? 'min' : 'max']: e.target.value.trim() });
-      $main.querySelector(`#${id}`)?.focus();
+  // Filters: the panel updates the list as you change it; chips remove one filter at a time.
+  const setF = (next) => { saveGiftFilters(list.id, next); renderList(view); };
+  $main.querySelector('#filter-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    filterOpen = !filterOpen;
+    renderList(view);
+    if (filterOpen) $main.querySelector('.filter-panel input')?.focus();
+  });
+  const panel = $main.querySelector('.filter-panel');
+  if (panel) {
+    panel.addEventListener('click', (e) => e.stopPropagation());
+    panel.addEventListener('change', (e) => {
+      if (!e.target.dataset.f) return;
+      const focusKey = e.target.dataset.f + (e.target.type === 'checkbox' || e.target.type === 'radio' ? `:${e.target.value}` : '');
+      setF(readFilterPanel(panel));
+      const again = [...$main.querySelectorAll('.filter-panel [data-f]')].find((el) => el.dataset.f + (el.type === 'checkbox' || el.type === 'radio' ? `:${el.value}` : '') === focusKey);
+      again?.focus();
     });
+    panel.querySelector('[data-filter-done]').addEventListener('click', () => { filterOpen = false; renderList(view); $main.querySelector('#filter-btn')?.focus(); });
   }
+  $main.querySelectorAll('[data-filter-clear]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); setF({}); }));
+  $main.querySelectorAll('[data-unfilter]').forEach((b) => b.addEventListener('click', () => {
+    const next = { ...giftFilters(list.id) };
+    const [key, val] = b.dataset.unfilter.split(':');
+    if (key === 'cat') next.cats = (next.cats ?? []).filter((c) => c !== decodeURIComponent(val));
+    else if (key === 'price') { delete next.price; delete next.min; delete next.max; } else delete next[key];
+    setF(next);
+  }));
   // The Add gift button at the top, and the one under the gifts.
   $main.querySelectorAll('#add, [data-add]').forEach((b) => b.addEventListener('click', async () => {
     const next = await itemDialog(list.id);
@@ -1689,7 +1769,7 @@ async function render() {
   if (path === '/add') { listCache = null; return renderAdd(); }
   const listMatch = /^\/list\/([a-z0-9]+)$/.exec(path);
   if (listMatch) {
-    if (listCache?.list.id !== listMatch[1]) { filter = 'all'; selecting = false; selected.clear(); $main.innerHTML = '<p class="loading">Loading…</p>'; }
+    if (listCache?.list.id !== listMatch[1]) { filterOpen = false; selecting = false; selected.clear(); $main.innerHTML = '<p class="loading">Loading…</p>'; }
     return loadList(listMatch[1]);
   }
   listCache = null;
