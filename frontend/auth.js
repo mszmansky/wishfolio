@@ -5,7 +5,7 @@
 // short-lived ID and access tokens, in memory, and gets fresh ones from /api/auth/refresh,
 // which is also how an open tab or a new visit finds out you're still signed in.
 //
-// One flow for everyone: enter your email, get a 6-digit code, type it in (the server signs up a
+// One flow for everyone: enter your email, get a code (6 or 8 digits), type it in (the server signs up a
 // new address or signs in a known one). Changing your email talks to Cognito directly with the
 // access token.
 
@@ -158,7 +158,7 @@ export function createAuth({ apiUrl, region }) {
     async verifyCode(rawCode) {
       if (!pending) throw new Error('Start again with your email address');
       const code = String(rawCode ?? '').replace(/\D/g, '');
-      if (code.length < 6) throw new Error('Enter the 6-digit code from the email');
+      if (code.length < 6) throw new Error('Enter the code from the email');
       let result;
       try {
         result = await post('verify', { ...pending, code });
@@ -210,7 +210,7 @@ export function createAuth({ apiUrl, region }) {
     },
     async confirmEmailChange(rawCode) {
       const code = String(rawCode ?? '').replace(/\D/g, '');
-      if (code.length < 6) throw new Error('Enter the 6-digit code from the email');
+      if (code.length < 6) throw new Error('Enter the code from the email');
       await cognito('VerifyUserAttribute', { AccessToken: await accessToken(), AttributeName: 'email', Code: code });
       await refresh(); // a new ID token with the new email
     },

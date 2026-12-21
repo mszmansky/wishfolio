@@ -263,7 +263,7 @@ function renderSignIn({ joining = false } = {}) {
       <p class="sub">Code sent to <b>${esc(auth.pendingEmail())}</b></p>
       <form id="code-form" novalidate>
         <div class="field">
-          <label for="code">6-digit code</label>
+          <label for="code">Code</label>
           <input id="code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required autofocus>
         </div>
         <p class="form-error" hidden></p>

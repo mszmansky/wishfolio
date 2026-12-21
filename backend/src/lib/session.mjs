@@ -95,7 +95,7 @@ export function createSessionRoutes({ cognito, clientId, days = 90 }) {
       const email = String(body.email ?? '').trim().toLowerCase();
       const code = String(body.code ?? '').replace(/\D/g, '');
       if (!EMAIL.test(email)) throw new HttpError(400, 'Start again with your email address');
-      if (code.length < 6) throw new HttpError(400, 'Enter the 6-digit code from the email');
+      if (code.length < 6) throw new HttpError(400, 'Enter the code from the email');
       if (body.flow === 'signup') {
         const confirmed = await call('ConfirmSignUp', { Username: email, ConfirmationCode: code });
         if (confirmed.Session) {
