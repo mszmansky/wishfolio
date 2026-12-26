@@ -1199,7 +1199,7 @@ function receivedDialog(list, items) {
     ${one ? `<p>${esc(one.name)}</p>` : ''}
     <form novalidate>
       <div class="field-row">
-        <div class="field"><label for="rc-on">Date received</label><input id="rc-on" name="on" type="date" required value="${esc(had?.on ?? ymd)}"></div>
+        <div class="field"><label for="rc-on">Date received</label><input id="rc-on" name="on" type="date" required value="${esc(had?.on ?? list.eventDate ?? ymd)}"></div>
         <div class="field"><label for="rc-from">From</label><input id="rc-from" name="from" maxlength="120" autocomplete="off" value="${esc(had?.from ?? '')}"></div>
       </div>
       <div class="field"><label for="rc-event">Event</label><input id="rc-event" name="event" maxlength="120" value="${esc(had?.event ?? defaultEvent)}"></div>
