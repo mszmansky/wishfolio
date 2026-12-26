@@ -35,6 +35,9 @@ const DETAIL_LABELS = ['Favorite color', 'Shirt size', 'Pant size', 'Shoe size',
 const OCCASIONS = ['Birthday', 'Wedding', 'Baby shower', 'Bridal shower', 'Christmas', 'Graduation', 'Anniversary', 'Housewarming'];
 
 const ICON = {
+  close: '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  // A box with an arrow coming out of its right side (move to another list).
+  moveOut: '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M9.5 4.5V3.25c0-.7-.55-1.25-1.25-1.25h-5.5C2.05 2 1.5 2.55 1.5 3.25v9.5c0 .7.55 1.25 1.25 1.25h5.5c.7 0 1.25-.55 1.25-1.25V11.5M6 8h8.5M11.75 5.25 14.5 8l-2.75 2.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   funnel: '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M2 3h12l-4.6 5.4v4.1L6.6 14V8.4L2 3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
   mail: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
   gift: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>',
@@ -581,6 +584,7 @@ function itemDialog(listId, existing) {
   const i = existing ?? {};
   const pr = i.priority ?? 'normal';
   return formDialog(`
+    <button type="button" class="dialog-x" data-close aria-label="Close" title="Close">${ICON.close}</button>
     <h2 id="dialog-title">${existing ? 'Edit gift' : 'Add a gift'}</h2>
     <form novalidate>
       <div class="field"><label for="g-url">Link</label><input id="g-url" name="url" type="url" inputmode="url" placeholder="https://" value="${esc(i.url)}" ${existing ? '' : 'autofocus'}></div>
@@ -603,9 +607,9 @@ function itemDialog(listId, existing) {
       <p class="form-error" hidden></p>
       <div class="actions">
         ${existing ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove title="Remove gift" aria-label="Remove gift">${ICON.trashBtn}</button>
-        <button type="button" class="btn btn-line" data-move>Move to list…</button>
-        <button type="button" class="btn btn-line" data-received>${ICON.check}Received…</button><span class="spacer"></span>` : ''}
-        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="button" class="btn btn-line icon-only" data-move title="Move to another list" aria-label="Move to another list">${ICON.moveOut}</button>
+        <button type="button" class="btn btn-line icon-only" data-received title="Mark received" aria-label="Mark received">${ICON.check}</button>` : ''}
+        <span class="spacer"></span>
         <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Add gift'}</button>
       </div>
     </form>`,
