@@ -420,3 +420,11 @@ dialog::backdrop { background: rgba(5, 25, 19, 0.7); }
 .chip-x { border: 0; background: none; color: var(--mint); font-size: 17px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
 .chip-x:hover { background: var(--green-line); color: var(--cream); }
 @media (max-width: 560px) { .filter-panel { position: fixed; left: 14px; right: 14px; top: 110px; width: auto; } }
+
+/* Received gifts: a section at the bottom of the owner's list */
+.received-group { margin-top: 28px; }
+.gift.received .art { filter: saturate(0.85); }
+.received-line { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; font-size: 14px; font-weight: 600; color: var(--green); }
+.received-line svg { flex: 0 0 16px; width: 16px; height: 16px; margin-top: 2px; stroke: var(--green); }
+.received-note { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-soft); white-space: pre-line; }
+[data-received] svg { width: 16px; height: 16px; }

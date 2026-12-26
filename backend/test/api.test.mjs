@@ -36,7 +36,7 @@ test('owners never receive anything about reservations', async () => {
     assert.ok(!owner.raw.includes(word), `owner response mentions "${word}"`);
   }
   assert.deepEqual(Object.keys(owner.body.items[0]).sort(),
-    ['category', 'createdAt', 'id', 'imageUrl', 'name', 'notes', 'price', 'priority', 'qty', 'url']);
+    ['category', 'createdAt', 'id', 'imageUrl', 'name', 'notes', 'price', 'priority', 'qty', 'received', 'url']);
 });
 
 test('buyers see each other\'s reservations and what is left', async () => {
@@ -483,4 +483,40 @@ test('test email: to yourself or another address, fixed text, five an hour', asy
   for (let i = 0; i < 3; i++) assert.equal((await mike('POST', '/me/test-email')).status, 200);
   assert.equal((await mike('POST', '/me/test-email')).status, 429);
   assert.equal(ctx.mailer.sent.length, 5);
+});
+
+test('received: owner records when, from whom and for what; shoppers stop seeing it; undo works', async () => {
+  const { setup } = await import('./helpers.mjs');
+  const ctx = setup();
+  const mike = ctx.as('mike', 'mike@example.com');
+  const teri = ctx.as('teri', 'teri@example.com');
+  await mike('PUT', '/me', { name: 'Mike' }); await teri('PUT', '/me', { name: 'Teri' });
+  let r = await mike('POST', '/lists', { title: 'Christmas' });
+  const id = r.body.list.id; const code = r.body.list.shareCode;
+  for (const name of ['Drill', 'Socks', 'Book']) r = await mike('POST', `/lists/${id}/items`, { name });
+  const [drill, socks, book] = ['Drill', 'Socks', 'Book'].map((n) => r.body.items.find((i) => i.name === n).id);
+  await teri('POST', `/join/${code}`);
+  await teri('PUT', `/lists/${id}/items/${drill}/reservation`, { qty: 1, status: 'purchased' });
+
+  assert.equal((await mike('PUT', `/lists/${id}/items/${drill}/received`, {})).status, 400); // date required
+  r = await mike('PUT', `/lists/${id}/items/${drill}/received`, { on: '2026-12-25', from: 'Teri', event: 'Christmas 2026', note: 'Thank-you sent' });
+  const got = r.body.items.find((i) => i.id === drill);
+  assert.deepEqual([got.received.on, got.received.from, got.received.event, got.received.note], ['2026-12-25', 'Teri', 'Christmas 2026', 'Thank-you sent']);
+  // Still no reservation details for the owner.
+  assert.ok(!JSON.stringify(r.body).includes('purchased'));
+  // Shoppers no longer see it.
+  assert.ok(!(await teri('GET', `/lists/${id}`)).body.items.some((i) => i.id === drill));
+
+  // Several at once.
+  r = await mike('POST', `/lists/${id}/items-bulk`, { ids: [socks, book], action: 'receive', set: { on: '2026-12-25', event: 'Christmas 2026' } });
+  assert.equal(r.body.changed, 2);
+  assert.equal(r.body.items.filter((i) => i.received).length, 3);
+  // Received gifts don't move to another list.
+  const other = (await mike('POST', '/lists', { title: 'Birthday' })).body.list.id;
+  assert.equal((await mike('POST', `/lists/${id}/items/${book}/move`, { toListId: other })).status, 400);
+
+  // Undo.
+  r = await mike('DELETE', `/lists/${id}/items/${book}/received`);
+  assert.equal(r.body.items.find((i) => i.id === book).received, null);
+  assert.ok((await teri('GET', `/lists/${id}`)).body.items.some((i) => i.id === book));
 });

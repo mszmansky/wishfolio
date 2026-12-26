@@ -32,6 +32,8 @@ export function itemInfo(item) {
     category: item.category ?? null,
     notes: item.notes ?? null,
     imageUrl: item.imageUrl ?? null,
+    // Filled in by the owner after the event: when it arrived, who gave it, for what.
+    received: item.received ?? null,
     createdAt: item.createdAt,
   };
 }
@@ -67,6 +69,8 @@ export function buyerView({ meta, items, reservations, me }) {
     // A gift the owners took off the list stays visible only to people who had reserved it,
     // so they know not to buy it (or that it no longer counts).
     if (item.removed && !mine) continue;
+    // Once the owner has marked a gift received, it's done: shoppers no longer see it.
+    if (item.received) continue;
     const wanted = item.qty ?? 1;
     const taken = res.reduce((n, r) => n + r.qty, 0);
     out.push({

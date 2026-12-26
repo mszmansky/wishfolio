@@ -117,6 +117,7 @@ function route(method, path) {
     ['PUT', '/lists/:id/items/:itemId', 'updateItem'], ['DELETE', '/lists/:id/items/:itemId', 'removeItem'],
     ['POST', '/lists/:id/items/:itemId/move', 'moveItem'],
     ['POST', '/lists/:id/items-bulk', 'bulkItems'],
+    ['PUT', '/lists/:id/items/:itemId/received', 'receiveItem'], ['DELETE', '/lists/:id/items/:itemId/received', 'unreceiveItem'],
     ['PUT', '/lists/:id/items/:itemId/reservation', 'reserve'], ['DELETE', '/lists/:id/items/:itemId/reservation', 'release'],
     ['POST', '/lists/:id/owners', 'addOwner'], ['DELETE', '/lists/:id/owners/:who', 'removeOwner'],
     ['POST', '/lists/:id/share-code', 'newCode'],
@@ -306,6 +307,21 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       await repo.put({ ...fields, PK: listPk(target.id), SK: `ITEM#${fresh}`, id: fresh, movedFrom: meta.id, createdAt: iso(), updatedAt: iso() });
       await takeOff(meta, item);
     }
+  }
+
+  // What the owner records when a gift arrives. Owners can't see who bought what, so "from" is
+  // whatever they type (they know who handed it to them).
+  function receivedFields(body) {
+    const on = date(body.on, 'Date received');
+    if (!on) throw new HttpError(400, 'Enter the date you received it');
+    const out = { on, at: iso() };
+    const from = str(body.from, 'From', { max: 120 });
+    const event = str(body.event, 'Event', { max: 120 });
+    const note = str(body.note, 'Note', { max: 500 });
+    if (from) out.from = from;
+    if (event) out.event = event;
+    if (note) out.note = note;
+    return out;
   }
 
   // A gift saved with a link fills in whatever was left blank (name, price, picture) from the
@@ -564,6 +580,25 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       return view(user, meta, 'owner');
     },
 
+    // Marks a gift received (or updates what was recorded); it moves to the list's Received section.
+    async receiveItem(user, body, { id, itemId }) {
+      const meta = await requireOwner(user, idParam(id));
+      const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
+      if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
+      await repo.put({ ...item, received: receivedFields(body), updatedAt: iso() });
+      return view(user, meta, 'owner');
+    },
+
+    // Undo: back on the list as a gift still wanted.
+    async unreceiveItem(user, _body, { id, itemId }) {
+      const meta = await requireOwner(user, idParam(id));
+      const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
+      if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
+      const { received: _r, ...rest } = item;
+      await repo.put({ ...rest, updatedAt: iso() });
+      return view(user, meta, 'owner');
+    },
+
     async removeItem(user, _body, { id, itemId }) {
       const meta = await requireOwner(user, idParam(id));
       const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
@@ -579,6 +614,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       const target = await moveTarget(user, meta, body.toListId);
       const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
       if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
+      if (item.received) throw new HttpError(400, 'A received gift stays with the list it was received from');
       await moveTo(meta, target, [item]);
       return { ...(await view(user, meta, 'owner')), movedTo: { id: target.id, title: target.title } };
     },
@@ -587,6 +623,7 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
     //   { ids, action: 'update', set: { category?, priority?, qty?, notes? } }  only the keys sent change
     //   { ids, action: 'remove' }
     //   { ids, action: 'move', toListId }
+    //   { ids, action: 'receive', set: { on, from?, event?, note? } }
     async bulkItems(user, body, { id }) {
       const meta = await requireOwner(user, idParam(id));
       if (!Array.isArray(body.ids) || !body.ids.length) throw new HttpError(400, 'Select at least one gift');
@@ -616,8 +653,14 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
         for (const item of items) await takeOff(meta, item);
         return { ...(await view(user, meta, 'owner')), changed: items.length };
       }
+      if (body.action === 'receive') {
+        const received = receivedFields(body.set ?? {});
+        for (const item of items) await repo.put({ ...item, received, updatedAt: iso() });
+        return { ...(await view(user, meta, 'owner')), changed: items.length };
+      }
       if (body.action === 'move') {
         const target = await moveTarget(user, meta, body.toListId);
+        if (items.some((i) => i.received)) throw new HttpError(400, 'A received gift stays with the list it was received from');
         await moveTo(meta, target, items);
         return { ...(await view(user, meta, 'owner')), changed: items.length, movedTo: { id: target.id, title: target.title } };
       }

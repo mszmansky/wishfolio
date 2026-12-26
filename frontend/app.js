@@ -603,7 +603,8 @@ function itemDialog(listId, existing) {
       <p class="form-error" hidden></p>
       <div class="actions">
         ${existing ? `<button type="button" class="btn btn-line icon-only del-btn" data-remove title="Remove gift" aria-label="Remove gift">${ICON.trashBtn}</button>
-        <button type="button" class="btn btn-line" data-move>Move to list…</button><span class="spacer"></span>` : ''}
+        <button type="button" class="btn btn-line" data-move>Move to list…</button>
+        <button type="button" class="btn btn-line" data-received>${ICON.check}Received…</button><span class="spacer"></span>` : ''}
         <button type="button" class="btn btn-line" data-close>Cancel</button>
         <button type="submit" class="btn btn-dark">${existing ? 'Save' : 'Add gift'}</button>
       </div>
@@ -612,6 +613,7 @@ function itemDialog(listId, existing) {
   (d, close) => {
     d.querySelector('[data-remove]')?.addEventListener('click', () => close('remove'));
     d.querySelector('[data-move]')?.addEventListener('click', () => close('move'));
+    d.querySelector('[data-received]')?.addEventListener('click', () => close('received'));
     fillFromLink(d, i.url);
   });
 }
@@ -1149,6 +1151,70 @@ function readFilterPanel(panel) {
   return out;
 }
 
+// ---------- received gifts ----------
+// The Received section starts collapsed; opening it is remembered on this device.
+function receivedSection(items, listId) {
+  const open = receivedOpen(listId);
+  return `<section class="cat-group received-group">
+    <h2 class="cat-head"><button type="button" class="cat-toggle" data-received-toggle aria-expanded="${open}">${ICON.chevron}<span>Received</span><small>${items.length}</small></button></h2>
+    <div class="gift-grid" ${open ? '' : 'hidden'}>${items.map(receivedCard).join('')}</div>
+  </section>`;
+}
+function receivedOpen(listId, set) {
+  try {
+    if (set !== undefined) localStorage.setItem(`wishfolio.receivedOpen.${listId}`, set ? '1' : '0');
+    return localStorage.getItem(`wishfolio.receivedOpen.${listId}`) === '1';
+  } catch { return false; }
+}
+function receivedCard(item) {
+  const r = item.received;
+  const line = [longDate(r.on), r.from ? `from ${r.from}` : '', r.event].filter(Boolean).join(' · ');
+  return `<article class="gift received">
+    ${art(item)}
+    <div class="gift-body">
+      ${giftHead(item)}
+      <p class="received-line">${ICON.check}<span>${esc(line)}</span></p>
+      ${r.note ? `<p class="received-note">${esc(r.note)}</p>` : ''}
+      <div class="gift-foot"><span></span><button type="button" class="btn btn-line btn-small" data-received-edit="${esc(item.id)}">Edit</button></div>
+    </div>
+  </article>`;
+}
+
+// Records when gifts arrived, from whom, for what. One gift, or several at once (same details).
+// For a gift already marked received, it can change those details or undo it.
+function receivedDialog(list, items) {
+  const one = items.length === 1 ? items[0] : null;
+  const had = one?.received ?? null;
+  const today = new Date();
+  const ymd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const year = (list.eventDate ?? ymd).slice(0, 4);
+  const defaultEvent = list.occasion ? `${list.occasion} ${year}` : list.title;
+  const base = `/lists/${list.id}`;
+  return formDialog(`
+    <h2 id="dialog-title">${had ? 'Received' : one ? 'Mark received' : `Mark ${items.length} gifts received`}</h2>
+    ${one ? `<p>${esc(one.name)}</p>` : ''}
+    <form novalidate>
+      <div class="field-row">
+        <div class="field"><label for="rc-on">Date received</label><input id="rc-on" name="on" type="date" required value="${esc(had?.on ?? ymd)}"></div>
+        <div class="field"><label for="rc-from">From</label><input id="rc-from" name="from" maxlength="120" autocomplete="off" value="${esc(had?.from ?? '')}"></div>
+      </div>
+      <div class="field"><label for="rc-event">Event</label><input id="rc-event" name="event" maxlength="120" value="${esc(had?.event ?? defaultEvent)}"></div>
+      <div class="field"><label for="rc-note">Note</label><input id="rc-note" name="note" maxlength="500" value="${esc(had?.note ?? '')}"></div>
+      <p class="form-error" hidden></p>
+      <div class="actions">
+        ${had ? '<button type="button" class="btn btn-line" data-unreceive>Not received</button><span class="spacer"></span>' : ''}
+        <button type="button" class="btn btn-line" data-close>Cancel</button>
+        <button type="submit" class="btn btn-dark">${had ? 'Save' : 'Mark received'}</button>
+      </div>
+    </form>`,
+  (v) => (one ? api('PUT', `${base}/items/${one.id}/received`, v) : api('POST', `${base}/items-bulk`, { ids: items.map((i) => i.id), action: 'receive', set: v })),
+  (d, close) => {
+    d.querySelector('[data-unreceive]')?.addEventListener('click', async () => {
+      try { close(await api('DELETE', `${base}/items/${one.id}/received`)); toast('Back on the list'); } catch (err) { toast(err.message, { error: true }); }
+    });
+  });
+}
+
 function renderList(view) {
   if (view.kind === 'santa') return renderSanta(view);
   listCache = view;
@@ -1157,6 +1223,10 @@ function renderList(view) {
   const eyebrow = [list.occasion, longDate(list.eventDate)].filter(Boolean).join(' · ');
   const order = { high: 0, normal: 1, low: 2 };
   let items = [...view.items].sort((a, b) => (order[a.priority] - order[b.priority]) || a.createdAt.localeCompare(b.createdAt));
+  // Gifts the owner has marked received go to a Received section at the bottom (owners only).
+  const received = items.filter((i) => i.received).sort((a, b) => b.received.on.localeCompare(a.received.on) || a.name.localeCompare(b.name));
+  items = items.filter((i) => !i.received);
+  const wanted = items;
   let stats;
   if (owner) {
     stats = `<div class="stat"><b>${items.length}</b><span>${items.length === 1 ? 'gift' : 'gifts'}</span></div>`;
@@ -1168,8 +1238,8 @@ function renderList(view) {
   }
   // Filters (funnel button by the … menu), remembered per list on this device.
   const f = giftFilters(list.id);
-  const cats = categoryCounts(view.items);
-  const all = owner ? view.items : view.items.filter((i) => !i.removed);
+  const cats = categoryCounts(wanted);
+  const all = owner ? wanted : wanted.filter((i) => !i.removed);
   items = applyGiftFilters(items, f, { owner, cats });
   shownIds = items.map((i) => i.id);
   const active = activeFilterChips(f, { owner, cats });
@@ -1195,7 +1265,7 @@ function renderList(view) {
     : '<div></div>'}
       <div class="toolbar-end">
       ${owner ? `<button type="button" class="icon-btn" id="share" title="Share" aria-label="Share">${ICON.shareDots}</button>` : ''}
-      ${view.items.length ? `<div class="filter-wrap">
+      ${wanted.length ? `<div class="filter-wrap">
         <button type="button" class="icon-btn filter-btn${active.length ? ' on' : ''}" id="filter-btn" title="Filter" aria-label="Filter${active.length ? ` (${active.length} on)` : ''}" aria-haspopup="dialog" aria-expanded="${filterOpen}">${ICON.funnel}${active.length ? `<span class="filter-count">${active.length}</span>` : ''}</button>
         ${filterOpen ? filterPanelHtml(f, { owner, cats, matching: items.length, total: all.length }) : ''}
       </div>` : ''}
@@ -1213,14 +1283,16 @@ function renderList(view) {
     ${active.length ? `<div class="filter-chips">${active.map((c) => `<span class="chip-tag"><span>${esc(c.label)}</span><button type="button" class="chip-x" data-unfilter="${c.key}" aria-label="Remove ${esc(c.label)}" title="Remove">×</button></span>`).join('')}<button type="button" class="linkish" data-filter-clear>Clear all</button></div>` : ''}
     ${items.length
     ? groupedGifts(items, owner ? ownerCard : buyerCard, list.id)
-    : `<p class="empty">${active.length && all.length ? 'No gifts match.' : owner ? 'No gifts yet.' : 'No gifts on this list yet.'}</p>`}
+    : `<p class="empty">${active.length && all.length ? 'No gifts match.' : owner ? (received.length ? 'Every gift on this list has been received.' : 'No gifts yet.') : 'No gifts on this list yet.'}</p>`}
     ${owner && items.length && !selecting ? `<div class="list-foot"><button type="button" class="btn btn-gold" data-add>${ICON.plus}Add gift</button></div>` : ''}
+    ${owner && received.length && !selecting ? receivedSection(received, list.id) : ''}
     ${owner && selecting ? `<div class="bulk-bar" role="region" aria-label="Selected gifts">
       <span class="bulk-count" aria-live="polite">${selected.size} selected</span>
       <button type="button" class="linkish" data-bulk="all">Select all</button>
       <button type="button" class="linkish" data-bulk="none">Clear</button>
       <span class="spacer"></span>
       <button type="button" class="btn btn-dark btn-small" data-bulk="edit" ${selected.size ? '' : 'disabled'}>Edit</button>
+      <button type="button" class="btn btn-line btn-small" data-bulk="received" ${selected.size ? '' : 'disabled'}>Received…</button>
       <button type="button" class="btn btn-line btn-small" data-bulk="move" ${selected.size ? '' : 'disabled'}>Move to list…</button>
       <button type="button" class="btn btn-line icon-only del-btn" data-bulk="remove" title="Remove selected" aria-label="Remove selected" ${selected.size ? '' : 'disabled'}>${ICON.trashBtn}</button>
       <button type="button" class="btn btn-line btn-small" data-bulk="done">Done</button>
@@ -1244,7 +1316,7 @@ function bindList(view) {
   };
   const item = (id) => view.items.find((i) => i.id === id);
 
-  $main.querySelectorAll('.cat-toggle').forEach((b) => b.addEventListener('click', () => {
+  $main.querySelectorAll('.cat-toggle[data-cat]').forEach((b) => b.addEventListener('click', () => {
     const open = b.getAttribute('aria-expanded') !== 'true';
     b.setAttribute('aria-expanded', String(open));
     b.closest('.cat-group').querySelector('.gift-grid').hidden = !open;
@@ -1272,6 +1344,9 @@ function bindList(view) {
     if (act === 'edit') {
       const next = await bulkEditDialog(list.id, ids);
       if (next) finish(next, `${next.changed} ${next.changed === 1 ? 'gift' : 'gifts'} updated`);
+    } else if (act === 'received') {
+      const next = await receivedDialog(list, view.items.filter((i) => selected.has(i.id)));
+      if (next?.items) finish(next, `${ids.length} ${ids.length === 1 ? 'gift' : 'gifts'} marked received`);
     } else if (act === 'move') {
       const next = await moveDialog(list.id, view.items.filter((i) => selected.has(i.id)));
       if (next?.items) finish(next, `Moved to "${next.movedTo.title}"`);
@@ -1310,6 +1385,18 @@ function bindList(view) {
     else if (key === 'price') { delete next.price; delete next.min; delete next.max; } else delete next[key];
     setF(next);
   }));
+  // The Received section: open or close it, and change or undo what was recorded.
+  $main.querySelector('[data-received-toggle]')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    const open = btn.getAttribute('aria-expanded') !== 'true';
+    btn.setAttribute('aria-expanded', String(open));
+    btn.closest('.received-group').querySelector('.gift-grid').hidden = !open;
+    receivedOpen(list.id, open);
+  });
+  $main.querySelectorAll('[data-received-edit]').forEach((b) => b.addEventListener('click', async () => {
+    const next = await receivedDialog(list, [item(b.dataset.receivedEdit)]);
+    if (next?.items) renderList(next);
+  }));
   // The Add gift button at the top, and the one under the gifts.
   $main.querySelectorAll('#add, [data-add]').forEach((b) => b.addEventListener('click', async () => {
     const next = await itemDialog(list.id);
@@ -1331,6 +1418,9 @@ function bindList(view) {
     if (r === 'move') {
       const moved = await moveDialog(list.id, item(b.dataset.edit));
       if (moved?.items) { renderList(moved); toast(`Moved to "${moved.movedTo.title}"`); }
+    } else if (r === 'received') {
+      const next = await receivedDialog(list, [item(b.dataset.edit)]);
+      if (next?.items) { renderList(next); toast('Marked received'); }
     } else if (r === 'remove') {
       const ok = await confirmDialog({ title: 'Remove this gift?', message: item(b.dataset.edit).name, confirmLabel: 'Remove', danger: true });
       if (ok) run(() => api('DELETE', `${base}/items/${b.dataset.edit}`), 'Gift removed');
