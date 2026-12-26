@@ -1213,6 +1213,14 @@ function receivedDialog(list, items) {
     </form>`,
   (v) => (one ? api('PUT', `${base}/items/${one.id}/received`, v) : api('POST', `${base}/items-bulk`, { ids: items.map((i) => i.id), action: 'receive', set: v })),
   (d, close) => {
+    // After the event date, From is filled in with whoever marked it bought (for several gifts, the
+    // server fills each one in when From is left blank).
+    if (one && !had?.from) {
+      api('GET', `${base}/items/${one.id}/givers`).then((r) => {
+        const input = d.querySelector('#rc-from');
+        if (r.from && input && !input.value.trim()) input.value = r.from;
+      }).catch(() => {});
+    }
     d.querySelector('[data-unreceive]')?.addEventListener('click', async () => {
       try { close(await api('DELETE', `${base}/items/${one.id}/received`)); toast('Back on the list'); } catch (err) { toast(err.message, { error: true }); }
     });

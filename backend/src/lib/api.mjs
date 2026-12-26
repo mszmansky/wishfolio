@@ -117,7 +117,7 @@ function route(method, path) {
     ['PUT', '/lists/:id/items/:itemId', 'updateItem'], ['DELETE', '/lists/:id/items/:itemId', 'removeItem'],
     ['POST', '/lists/:id/items/:itemId/move', 'moveItem'],
     ['POST', '/lists/:id/items-bulk', 'bulkItems'],
-    ['PUT', '/lists/:id/items/:itemId/received', 'receiveItem'], ['DELETE', '/lists/:id/items/:itemId/received', 'unreceiveItem'],
+    ['GET', '/lists/:id/items/:itemId/givers', 'givers'], ['PUT', '/lists/:id/items/:itemId/received', 'receiveItem'], ['DELETE', '/lists/:id/items/:itemId/received', 'unreceiveItem'],
     ['PUT', '/lists/:id/items/:itemId/reservation', 'reserve'], ['DELETE', '/lists/:id/items/:itemId/reservation', 'release'],
     ['POST', '/lists/:id/owners', 'addOwner'], ['DELETE', '/lists/:id/owners/:who', 'removeOwner'],
     ['POST', '/lists/:id/share-code', 'newCode'],
@@ -307,6 +307,20 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       await repo.put({ ...fields, PK: listPk(target.id), SK: `ITEM#${fresh}`, id: fresh, movedFrom: meta.id, createdAt: iso(), updatedAt: iso() });
       await takeOff(meta, item);
     }
+  }
+
+  // Who gave a gift, for filling in "From" when the owner marks it received. This is the one
+  // place an owner learns anything about reservations, so it only answers once the list's event
+  // date has passed (the surprise is over); before that, and on lists with no event date, null.
+  // People who marked it bought come first; if nobody did, whoever reserved it.
+  async function giversFor(meta, item) {
+    const today = now().toISOString().slice(0, 10);
+    if (!meta.eventDate || meta.eventDate > today) return null;
+    const res = await repo.query(listPk(meta.id), `RES#${item.id}#`);
+    const bought = res.filter((r) => r.status === 'purchased');
+    const names = [...new Set((bought.length ? bought : res).map((r) => r.buyerName).filter(Boolean))];
+    if (!names.length) return null;
+    return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} & ${names.at(-1)}`;
   }
 
   // What the owner records when a gift arrives. Owners can't see who bought what, so "from" is
@@ -580,12 +594,22 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       return view(user, meta, 'owner');
     },
 
+    async givers(user, _body, { id, itemId }) {
+      const meta = await requireOwner(user, idParam(id));
+      const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
+      if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
+      return { from: await giversFor(meta, item) };
+    },
+
     // Marks a gift received (or updates what was recorded); it moves to the list's Received section.
+    // A blank "From" is filled in with who gave it, once the event date has passed.
     async receiveItem(user, body, { id, itemId }) {
       const meta = await requireOwner(user, idParam(id));
       const item = await repo.get(listPk(meta.id), `ITEM#${idParam(itemId)}`);
       if (!item || item.removed) throw new HttpError(404, 'That gift is no longer on the list');
-      await repo.put({ ...item, received: receivedFields(body), updatedAt: iso() });
+      const received = receivedFields(body);
+      if (!received.from) { const from = await giversFor(meta, item); if (from) received.from = from; }
+      await repo.put({ ...item, received, updatedAt: iso() });
       return view(user, meta, 'owner');
     },
 
@@ -655,7 +679,11 @@ export function createApi({ repo, verify, mailer, appUrl = '', readLink, files, 
       }
       if (body.action === 'receive') {
         const received = receivedFields(body.set ?? {});
-        for (const item of items) await repo.put({ ...item, received, updatedAt: iso() });
+        for (const item of items) {
+          const own = { ...received };
+          if (!own.from) { const from = await giversFor(meta, item); if (from) own.from = from; }
+          await repo.put({ ...item, received: own, updatedAt: iso() });
+        }
         return { ...(await view(user, meta, 'owner')), changed: items.length };
       }
       if (body.action === 'move') {

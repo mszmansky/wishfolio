@@ -520,3 +520,41 @@ test('received: owner records when, from whom and for what; shoppers stop seeing
   assert.equal(r.body.items.find((i) => i.id === book).received, null);
   assert.ok((await teri('GET', `/lists/${id}`)).body.items.some((i) => i.id === book));
 });
+
+test('received: From fills in with whoever bought it, but only after the event date', async () => {
+  const { setup } = await import('./helpers.mjs');
+  let clock = new Date('2026-12-20T12:00:00Z');
+  const ctx = setup({ now: () => clock });
+  const mike = ctx.as('mike'); const judy = ctx.as('judy'); const teri = ctx.as('teri');
+  await mike('PUT', '/me', { name: 'Mike' }); await judy('PUT', '/me', { name: 'Judy Szmansky' }); await teri('PUT', '/me', { name: 'Teri' });
+  let r = await mike('POST', '/lists', { title: 'Christmas', occasion: 'Christmas', eventDate: '2026-12-25' });
+  const id = r.body.list.id; const code = r.body.list.shareCode;
+  for (const name of ['Display', 'Drill', 'Socks']) r = await mike('POST', `/lists/${id}/items`, { name, ...(name === 'Socks' ? { qty: 2 } : {}) });
+  const [display, drill, socks] = ['Display', 'Drill', 'Socks'].map((n) => r.body.items.find((i) => i.name === n).id);
+  await judy('POST', `/join/${code}`); await teri('POST', `/join/${code}`);
+  await judy('PUT', `/lists/${id}/items/${display}/reservation`, { qty: 1, status: 'purchased' });
+  await teri('PUT', `/lists/${id}/items/${drill}/reservation`, { qty: 1 });
+  await judy('PUT', `/lists/${id}/items/${socks}/reservation`, { qty: 1, status: 'purchased' });
+  await teri('PUT', `/lists/${id}/items/${socks}/reservation`, { qty: 1, status: 'purchased' });
+
+  // Before Christmas: nothing, even if the owner marks it received to peek.
+  assert.deepEqual((await mike('GET', `/lists/${id}/items/${display}/givers`)).body, { from: null });
+  r = await mike('PUT', `/lists/${id}/items/${display}/received`, { on: '2026-12-20' });
+  assert.equal(r.body.items.find((i) => i.id === display).received.from, undefined);
+  assert.ok(!r.raw.includes('Judy'));
+  await mike('DELETE', `/lists/${id}/items/${display}/received`);
+
+  // After Christmas: filled in.
+  clock = new Date('2026-12-26T15:00:00Z');
+  assert.deepEqual((await mike('GET', `/lists/${id}/items/${display}/givers`)).body, { from: 'Judy Szmansky' });
+  r = await mike('PUT', `/lists/${id}/items/${display}/received`, { on: '2026-12-25' });
+  assert.equal(r.body.items.find((i) => i.id === display).received.from, 'Judy Szmansky');
+  // Typed "From" wins; reserved-only counts when nobody marked it bought; several givers are joined.
+  r = await mike('POST', `/lists/${id}/items-bulk`, { ids: [drill, socks], action: 'receive', set: { on: '2026-12-25' } });
+  assert.equal(r.body.items.find((i) => i.id === drill).received.from, 'Teri');
+  assert.equal(r.body.items.find((i) => i.id === socks).received.from, 'Judy Szmansky & Teri');
+  r = await mike('PUT', `/lists/${id}/items/${drill}/received`, { on: '2026-12-25', from: 'Santa' });
+  assert.equal(r.body.items.find((i) => i.id === drill).received.from, 'Santa');
+  // A buyer can't use it.
+  assert.equal((await judy('GET', `/lists/${id}/items/${display}/givers`)).status, 403);
+});

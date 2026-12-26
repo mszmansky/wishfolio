@@ -66,10 +66,10 @@ export async function fakeVerify(header) {
   return { sub: t[1], email: t[2] };
 }
 
-export function setup({ readLink, files } = {}) {
+export function setup({ readLink, files, now } = {}) {
   const repo = createMemoryRepo();
   const mailer = createFakeMailer();
-  const handler = createApi({ repo, verify: fakeVerify, mailer, appUrl: 'https://wishfolio.org', readLink, files });
+  const handler = createApi({ repo, verify: fakeVerify, mailer, appUrl: 'https://wishfolio.org', readLink, files, ...(now ? { now } : {}) });
   const as = (sub, email = `${sub}@example.com`) => async (method, path, body) => {
     const res = await handler({
       requestContext: { http: { method } }, rawPath: path,
